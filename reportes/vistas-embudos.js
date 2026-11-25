@@ -64,7 +64,7 @@ function lista({ embudos, mensaje }) {
   });
 }
 
-function editor({ embudo, mensaje, usos }) {
+function editor({ embudo, mensaje, usos, alerta }) {
   const fila = (e, i) => `<li class="etapa" data-etapa>
   <span class="etapa-num" aria-hidden="true">${i + 1}</span>
   <input type="hidden" name="etapas.${i}.id" value="${esc(e.id)}">
@@ -84,6 +84,8 @@ function editor({ embudo, mensaje, usos }) {
 <main class="contenedor">
   ${mensaje ? `<p class="aviso exito">${esc(mensaje)}</p>` : ''}
   <form method="post" action="${R}/embudos/${esc(embudo.id)}/guardar" id="formulario-embudo">
+    ${alerta ? `<p class="aviso" role="alert">${esc(alerta)}</p>` : ''}
+    <input type="hidden" name="version" value="${esc(embudo.actualizado)}">
     <section class="bloque">
       <h2>Embudo</h2>
       <div class="rejilla">

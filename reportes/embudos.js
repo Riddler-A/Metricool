@@ -176,4 +176,9 @@ function calcular(embudo, datos) {
   return { etapas, fuga: fuga ? { desde: etapas[iFuga - 1].nombre, hasta: fuga.nombre, pasa: fuga.pasa } : null, total };
 }
 
-module.exports = { FUENTES, PLANTILLAS, leer, todos, escribir, borrar, desdePlantilla, limpiar, calcular, idValido };
+function deCliente(lista, nombre) {
+  const c = String(nombre || '').trim().toLowerCase();
+  return (c && lista.find((e) => String(e.cliente || '').trim().toLowerCase() === c)) || null;
+}
+
+module.exports = { deCliente, FUENTES, PLANTILLAS, leer, todos, escribir, borrar, desdePlantilla, limpiar, calcular, idValido };

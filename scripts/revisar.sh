@@ -51,6 +51,7 @@ else
   [ "$URL" = "https://$DOMINIO" ] && ok "POSTIZ_URL = $URL" || falla "POSTIZ_URL debe ser https://$DOMINIO (ahora: $URL)"
   [ -z "$(env_valor NOT_SECURED)" ] && ok "NOT_SECURED vacío" || falla "NOT_SECURED debe ir vacío en el servidor"
   VER=$(env_valor POSTIZ_VERSION)
+  [ -n "$(env_valor REPORTES_ADMIN)" ] && ok "REPORTES_ADMIN definido" || aviso "REPORTES_ADMIN vacío: nadie podrá entrar a Clientes, Laboratorio ni Reportes"
   if [ -z "$VER" ] || [ "$VER" = "latest" ]; then aviso "POSTIZ_VERSION sin fijar (latest)"; else ok "Versión fija: $VER"; fi
 fi
 

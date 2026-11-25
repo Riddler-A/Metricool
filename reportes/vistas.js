@@ -3,6 +3,7 @@
 const { SECCIONES, GLOSARIO, FORMULA_ENGAGEMENT } = require('./esquema');
 const calc = require('./calculos');
 const visuales = require('./visuales');
+const contexto = require('./contexto');
 
 const R = '/reportes';
 
@@ -61,9 +62,11 @@ ${cuerpo}
 }
 
 function encabezado(subtitulo) {
+  const u = contexto.getStore();
+  const ligas = [['/marcas/', 'Clientes'], ...(u?.estratega ? [['/', 'Reportes'], ['/embudos/', 'Embudos'], ['/enlaces/', 'Enlaces'], ['/clientes/', 'Registro de clientes']] : []), ...(u?.esAdmin ? [['/equipo', 'Equipo']] : [])];
   return `<header class="barra">
-  <a class="marca" href="${R}/"><img src="/prisma-brand/simbolo-negro.png" alt="" width="28" height="29"><span>Prisma CN · Reportes</span></a>
-  <nav><a href="${R}/">Reportes</a><a href="${R}/embudos/">Embudos</a><a href="${R}/enlaces/">Enlaces</a><a href="${R}/clientes/">Registro de clientes</a><a href="/launches">Volver a Postiz</a></nav>
+  <a class="marca" href="${R}/"><img src="/prisma-brand/simbolo-negro.png" alt="" width="28" height="29"><span>Prisma CN</span></a>
+  <nav>${ligas.map(([r, n]) => `<a href="${R}${r}">${n}</a>`).join('')}<a href="/launches">Volver a Postiz</a></nav>
 </header>${subtitulo ? `<p class="migas">${subtitulo}</p>` : ''}`;
 }
 
@@ -213,7 +216,7 @@ function embudoEnFormulario(reporte, listaEmbudos, embudo) {
 </div>`;
 }
 
-function formulario({ reporte, cuentas, errorCuentas, mensaje, embudos: listaEmbudos = [], embudo = null }) {
+function formulario({ reporte, cuentas, errorCuentas, mensaje, embudos: listaEmbudos = [], embudo = null, alerta = '' }) {
   const m = reporte.meta || {};
   const d = reporte.datos || {};
   const ant = calc.periodoAnterior(m.inicio, m.fin);
@@ -248,6 +251,8 @@ function formulario({ reporte, cuentas, errorCuentas, mensaje, embudos: listaEmb
     cuerpo: `${encabezado(`<a href="${R}/">Reportes</a> / ${esc(m.cliente || 'Reporte nuevo')}`)}
 <main class="contenedor">
 <form method="post" action="${R}/${esc(reporte.id)}/guardar" id="formulario">
+  <input type="hidden" name="version" value="${esc(reporte.actualizado)}">
+  ${alerta ? `<p class="aviso" role="alert">${esc(alerta)}</p>` : ''}
   ${mensaje ? `<p class="aviso exito">${esc(mensaje)}</p>` : ''}
   ${avisos}
 

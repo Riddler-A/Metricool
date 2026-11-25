@@ -249,7 +249,30 @@ Cómo funciona:
   Si la red no da datos de una publicación, la app avisa.
 - Pruebas: `node --test reportes/pruebas.test.js` (usan un Postiz simulado).
 - Respaldo: `scripts/respaldo.sh` (el del cron diario) guarda también los reportes en
-  `~/respaldos-redes/reportes-<fecha>.tar.gz`.
+  `~/respaldos-redes/reportes-<fecha>.tar.gz`. Para restaurar la base del equipo, con el servicio
+  detenido, usa `equipo-respaldo.db` (la copia completa) en lugar de `equipo.db`.
+
+## Clientes, Laboratorio, Ideas y Equipo
+
+- **Equipo** (`/reportes/equipo`, solo administrador): da acceso por correo, con rol y clientes.
+  - *Creativo*: ve el Laboratorio y trabaja ideas de sus clientes.
+  - *Estratega*: además edita el Laboratorio, aprueba ideas y usa reportes, embudos, enlaces y
+    registros de sus clientes.
+  - *Administrador*: todo.
+- Los roles son propios porque en Postiz cada quien es administrador de su espacio. **Sin acceso
+  dado aquí, nadie entra.** El primer administrador es `REPORTES_ADMIN` en `.env` (el correo con el
+  que inicia sesión); después de cambiarlo: `docker compose up -d reportes`. Cada persona queda
+  amarrada a su cuenta de Postiz la primera vez que entra, así que da acceso a quien **ya** creó su
+  cuenta, con el registro cerrado. Si alguien vuelve a crear su cuenta: Quitar acceso y agregar.
+- **Laboratorio** (`/reportes/lab/…`): a quién le habla, pilares con objetivo y proporción, marcas
+  de referencia, estrategia, marca e ideas sueltas. **Ideas** (`/reportes/ideas/…`): suelta →
+  desarrollada → aprobada (o descartada); cada idea hereda el objetivo de su pilar o tiene el suyo.
+- Dos personas a la vez: quien guarda después ve un aviso y conserva lo que escribió.
+- Lo nuevo se guarda en SQLite (`equipo.db`, con historial). Reportes, embudos, enlaces y registros
+  siguen en archivos JSON, con los mismos permisos por nombre de cliente.
+- Limitaciones: borrar un reporte o embudo no revisa si alguien más lo está editando (va a la papelera);
+  dos cambios al mismo registro o enlace se aplican en orden, sin aviso; las fotos las puede abrir
+  cualquier miembro que tenga su dirección (nombre al azar). Estos permisos no limitan Postiz.
 
 ## 6. Conectar Facebook e Instagram (app de Meta)
 

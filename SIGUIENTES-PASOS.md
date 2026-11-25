@@ -55,6 +55,11 @@ abierto) con una capa visual de Prisma CN. Dirección final: https://redes.alexi
       ejemplo y 8 pruebas automáticas (`node --test reportes/pruebas.test.js`). Detalle en el README,
       sección "Reportes de resultados". **Falta probar "Traer datos de Postiz" con cuentas
       reales** (paso H).
+- [x] **Base de equipo, Laboratorio e Ideas** (25-nov-2026, sin IA). README, sección "Clientes,
+      Laboratorio, Ideas y Equipo". 29 pruebas automáticas. Orden acordado para seguir, con visto
+      bueno de Alexis en cada etapa: 3) Calendario y Tareas; 4) Envío a Postiz y medición por
+      pilar/contenido; 5) IA; 6) Aprobación del cliente; 7) Tres vistas según acceso.
+- [ ] **Alexis pone su correo en `REPORTES_ADMIN`** del `.env` del servidor. Sin eso nadie entra.
 
 ## 3. Qué bloquea (lo hace Alexis, no la IA)
 
@@ -109,7 +114,8 @@ del equipo. Luego:
 ```bash
 ssh ... 'cd ~/apps/prisma-redes && sed -i "s/^DISABLE_REGISTRATION=.*/DISABLE_REGISTRATION=true/" .env && docker compose up -d && bash scripts/verificar.sh'
 ```
-Bien si `verificar.sh` dice "Registro cerrado".
+Bien si `verificar.sh` dice "Registro cerrado". Alexis debe entrar una vez a `/reportes` con el
+correo de `REPORTES_ADMIN` y después dar acceso a los demás en Equipo.
 
 **Paso F. Respaldo diario.** Con permiso de Alexis (es una configuración permanente):
 ```bash

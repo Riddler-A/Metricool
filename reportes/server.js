@@ -17,6 +17,10 @@ const vistasEmbudos = require('./vistas-embudos');
 const rutasExtra = require('./rutas-extra');
 const vistasExtra = require('./vistas-extra');
 const calc = require('./calculos');
+const contexto = require('./contexto');
+const equipo = require('./equipo');
+const rutasEspacios = require('./rutas-espacios');
+const vistasEspacios = require('./vistas-espacios');
 
 const PUERTO = Number(process.env.PORT || 8080);
 const DATOS = process.env.DATOS_REPORTES || '/data';
@@ -50,6 +54,7 @@ function camposEmbudo(cuerpo) {
 }
 
 fs.mkdirSync(PAPELERA, { recursive: true });
+const bd = equipo.abrir(DATOS, process.env.REPORTES_ADMIN);
 
 // ---------- Almacenamiento (un JSON por reporte) ----------
 
@@ -70,6 +75,33 @@ async function escribir(reporte) {
   const tmp = `${archivo(reporte.id)}.${process.pid}.tmp`;
   await fsp.writeFile(tmp, JSON.stringify(reporte, null, 2), { mode: 0o600 });
   await fsp.rename(tmp, archivo(reporte.id));
+}
+
+// Guarda solo si nadie lo cambió desde que se abrió (`version`). En fila por reporte, para
+// que dos guardados al mismo tiempo no pasen los dos. Devuelve null o la versión que ganó.
+const filas = new Map();
+function enFila(id, fn) {
+  const tarea = (filas.get(id) || Promise.resolve()).then(fn);
+  const limpia = tarea.catch(() => {}).then(() => { if (filas.get(id) === limpia) filas.delete(id); });
+  filas.set(id, limpia);
+  return tarea;
+}
+function escribirSi(reporte, version, autor) {
+  return enFila(reporte.id, async () => {
+    const vigente = await leer(reporte.id);
+    if (!vigente || vigente.actualizado !== version) return vigente || { borrado: true };
+    reporte.modificadoPor = autor;
+    await escribir(reporte);
+    bd.anotar(autor, 'cambió', 'reporte', reporte.id, bd.clientePorNombre(reporte.meta?.cliente)?.id, `${reporte.meta?.inicio || ''} a ${reporte.meta?.fin || ''}`);
+    return null;
+  });
+}
+
+// Los clientes que ya existían (por nombre, en archivos) pasan a la base.
+async function migrarClientes() {
+  const listas = await Promise.all([todos(), embudos.todos(DATOS), require('./enlaces').todos(DATOS), require('./clientes').todos(DATOS)]);
+  for (const x of listas[0]) bd.asegurarCliente(x.meta?.cliente);
+  for (const x of listas.slice(1).flat()) bd.asegurarCliente(x.cliente);
 }
 
 async function todos() {
@@ -167,20 +199,38 @@ async function manejar(req, res) {
     return responder(res, 403, vistas.error({ titulo: 'Solicitud rechazada', mensaje: 'La solicitud no vino de esta página.' }));
   }
 
+  const u = bd.identificar(usuario);
+  if (!u) return responder(res, 403, vistasEspacios.sinAcceso(!!bd.raiz));
+  contexto.enterWith(u);
+  const noEncontrado = () => responder(res, 404, vistas.error({ titulo: 'No encontrado', mensaje: 'No existe o no tienes acceso.' }));
+
   if (ruta.startsWith('/imagenes/') && req.method === 'GET') {
     return imagenes.servir(DATOS, ruta.slice('/imagenes/'.length), res);
   }
 
-  if (/^\/(enlaces|clientes)(\/|$)/.test(ruta) && (await rutasExtra.equipo(req, res, url, ruta, { ...ayudas, usuario }))) return;
+  if (/^\/(marcas|lab|ideas|equipo)(\/|$)/.test(ruta)) {
+    if (await rutasEspacios.atender(req, res, url, ruta, { ...ayudas, bd, u, noEncontrado })) return;
+    return noEncontrado();
+  }
+  // De aquí en adelante (reportes, embudos, enlaces y registros) es para estrategas.
+  if (!u.estratega) return ruta === '/' ? redirigir(res, `${R}/marcas/`) : noEncontrado();
+  const verReporte = (r) => (r.meta?.cliente ? u.veNombre(r.meta.cliente) : u.esAdmin || r.autor === u.email);
+  const misReportes = async () => (await todos()).filter(verReporte);
+  const misEmbudos = async () => (await embudos.todos(DATOS)).filter((e) => u.veNombre(e.cliente));
+
+  if (/^\/(enlaces|clientes)(\/|$)/.test(ruta) && (await rutasExtra.equipo(req, res, url, ruta, { ...ayudas, todos: misReportes, usuario, bd, u }))) return;
 
   // ---------- Diseñador de embudos ----------
   if (ruta === '/embudos' || ruta === '/embudos/') {
     if (req.method !== 'GET') return responder(res, 405, 'Método no permitido');
-    return responder(res, 200, vistasEmbudos.lista({ embudos: await embudos.todos(DATOS), mensaje: url.searchParams.get('m') }));
+    return responder(res, 200, vistasEmbudos.lista({ embudos: await misEmbudos(), mensaje: url.searchParams.get('m') }));
   }
   if (ruta === '/embudos/nuevo' && req.method === 'POST') {
     const cuerpo = new URLSearchParams(await leerCuerpo(req));
-    const e = embudos.desdePlantilla(cuerpo.get('plantilla'), String(cuerpo.get('cliente') || '').trim().slice(0, 80));
+    const nombre = String(cuerpo.get('cliente') || '').trim().slice(0, 80);
+    if (!nombre || !u.veNombre(nombre)) return redirigir(res, `${R}/embudos/?m=${encodeURIComponent('Escribe el nombre de uno de tus clientes.')}`);
+    bd.asegurarCliente(nombre);
+    const e = embudos.desdePlantilla(cuerpo.get('plantilla'), nombre);
     await embudos.escribir(DATOS, e);
     return redirigir(res, `${R}/embudos/${e.id}/editar`);
   }
@@ -188,24 +238,43 @@ async function manejar(req, res) {
   if (me) {
     const [, idE, accionE] = me;
     const embudo = await embudos.leer(DATOS, idE);
-    if (!embudo) return responder(res, 404, vistas.error({ titulo: 'No encontrado', mensaje: 'Ese embudo no existe o se borró.' }));
+    if (!embudo || !u.veNombre(embudo.cliente)) return noEncontrado();
     if (accionE === 'editar' && req.method === 'GET') {
       const usos = (await todos()).filter((r) => r.meta?.embudo === idE).length;
       return responder(res, 200, vistasEmbudos.editor({ embudo, usos, mensaje: url.searchParams.get('m') }));
     }
     if (req.method !== 'POST') return responder(res, 405, 'Método no permitido');
     if (accionE === 'borrar') {
-      await embudos.borrar(DATOS, idE);
+      await enFila(idE, () => embudos.borrar(DATOS, idE));
+      bd.anotar(u.email, 'quitó', 'embudo', idE, bd.clientePorNombre(embudo.cliente)?.id, embudo.nombre);
       return redirigir(res, `${R}/embudos/?m=${encodeURIComponent('Embudo movido a la papelera.')}`);
     }
-    const limpio = embudos.limpiar(camposEmbudo(new URLSearchParams(await leerCuerpo(req))), embudo);
-    await embudos.escribir(DATOS, limpio);
+    const cuerpoE = new URLSearchParams(await leerCuerpo(req));
+    const limpio = embudos.limpiar(camposEmbudo(cuerpoE), embudo);
+    const rechazo = (alerta, estado) => responder(res, estado, vistasEmbudos.editor({ embudo: limpio, usos: 0, alerta }));
+    limpio.actualizado = cuerpoE.get('version');
+    if (!limpio.cliente) return rechazo('Escribe el cliente. No se guardó.', 400);
+    if (!u.veNombre(limpio.cliente)) return rechazo('Ese cliente no existe o no lo tienes asignado. No se guardó.', 403);
+    const gano = await enFila(idE, async () => {
+      const vigente = await embudos.leer(DATOS, idE);
+      if (!vigente || vigente.actualizado !== limpio.actualizado) return vigente || { borrado: true };
+      limpio.modificadoPor = u.email;
+      await embudos.escribir(DATOS, limpio);
+      return null;
+    });
+    if (gano?.borrado) return noEncontrado();
+    if (gano) {
+      limpio.actualizado = gano.actualizado;
+      return rechazo(`${gano.modificadoPor || 'Otra persona'} guardó cambios mientras editabas. Lo tuyo sigue abajo; abre el embudo en otra pestaña para ver lo guardado. Si guardas otra vez, queda lo de abajo.`, 409);
+    }
+    bd.asegurarCliente(limpio.cliente);
+    bd.anotar(u.email, 'cambió', 'embudo', idE, bd.clientePorNombre(limpio.cliente)?.id, limpio.nombre, embudo);
     const aviso = limpio.etapas.length < 2 ? 'Guardado. Agrega al menos dos etapas para que el embudo se dibuje.' : 'Embudo guardado.';
     return redirigir(res, `${R}/embudos/${idE}/editar?m=${encodeURIComponent(aviso)}`);
   }
 
   if (ruta === '/' && req.method === 'GET') {
-    return responder(res, 200, vistas.lista({ reportes: await todos(), mensaje: url.searchParams.get('m') }));
+    return responder(res, 200, vistas.lista({ reportes: await misReportes(), mensaje: url.searchParams.get('m') }));
   }
 
   if (ruta === '/nuevo' && req.method === 'POST') {
@@ -218,7 +287,7 @@ async function manejar(req, res) {
   if (!m) return responder(res, 404, vistas.error({ titulo: 'No encontrado', mensaje: 'Esa página no existe.' }));
   const [, id, accion] = m;
   const reporte = await leer(id);
-  if (!reporte) return responder(res, 404, vistas.error({ titulo: 'No encontrado', mensaje: 'Ese reporte no existe o se borró.' }));
+  if (!reporte || !verReporte(reporte)) return noEncontrado();
 
   if (accion === 'editar' && req.method === 'GET') {
     let cuentas = [];
@@ -228,18 +297,19 @@ async function manejar(req, res) {
     } catch (e) {
       errorCuentas = `No se pudieron leer las cuentas de Postiz (${e.message}).`;
     }
-    const lista = await embudos.todos(DATOS);
+    const lista = await misEmbudos();
     return responder(res, 200, vistas.formulario({ reporte, cuentas, errorCuentas, mensaje: url.searchParams.get('m'), embudos: lista, embudo: embudoDe(reporte, lista) }));
   }
 
   if (accion === 'ver' && req.method === 'GET') {
-    return responder(res, 200, vistas.reporte({ reporte, otros: await todos(), embudo: embudoDe(reporte, await embudos.todos(DATOS)) }));
+    return responder(res, 200, vistas.reporte({ reporte, otros: await misReportes(), embudo: embudoDe(reporte, await misEmbudos()) }));
   }
 
   if (req.method !== 'POST') return responder(res, 405, 'Método no permitido');
 
   if (accion === 'borrar') {
-    await fsp.rename(archivo(id), path.join(PAPELERA, `${id}-${Date.now()}.json`));
+    await enFila(id, () => fsp.rename(archivo(id), path.join(PAPELERA, `${id}-${Date.now()}.json`)));
+    bd.anotar(u.email, 'quitó', 'reporte', id, bd.clientePorNombre(reporte.meta?.cliente)?.id, `${reporte.meta?.inicio || ''} a ${reporte.meta?.fin || ''}`);
     return redirigir(res, `${R}/?m=${encodeURIComponent('Reporte movido a la papelera.')}`);
   }
 
@@ -283,6 +353,20 @@ async function manejar(req, res) {
       if (c.imagen && !imagenes.valida(c.imagen)) c.imagen = '';
     }
     const que = cuerpo.get('accion');
+    const version = cuerpo.get('version');
+    // Vuelve a mostrar lo que la persona escribió, con el motivo por el que no se guardó.
+    const rechazar = async (alerta, estado, vigente) => {
+      const lista = await misEmbudos();
+      if (vigente) reporte.actualizado = vigente.actualizado;
+      return responder(res, estado, vistas.formulario({ reporte, cuentas: await postiz.cuentas(cookie).catch(() => []), errorCuentas: '', embudos: lista, embudo: embudoDe(reporte, lista), alerta }));
+    };
+    const choque = (vigente) => (vigente.borrado
+      ? rechazar('Este reporte se borró mientras lo editabas. Copia lo que necesites antes de salir.', 409)
+      : rechazar(`${vigente.modificadoPor || 'Otra persona'} guardó cambios en este reporte mientras lo editabas. Lo tuyo sigue abajo y todavía no se guarda; abre el reporte en otra pestaña para ver lo guardado. Si guardas otra vez, queda lo de abajo.`, 409, vigente));
+    if (version !== reporte.actualizado) return choque(reporte);
+    if (!reporte.meta.cliente?.trim()) return rechazar('Escribe el cliente. No se guardó.', 400);
+    if (!u.veNombre(reporte.meta.cliente)) return rechazar('Ese cliente no existe o no lo tienes asignado. No se guardó.', 403);
+    bd.asegurarCliente(reporte.meta.cliente);
     let mensaje = 'Guardado.';
     reporte.avisos = avisos;
 
@@ -350,7 +434,8 @@ async function manejar(req, res) {
       }
     }
 
-    await escribir(reporte);
+    const gano = await escribirSi(reporte, version, u.email);
+    if (gano) return choque(gano);
     if (que === 'ver') return redirigir(res, `${R}/${id}/ver`);
     return redirigir(res, `${R}/${id}/editar?m=${encodeURIComponent(mensaje)}`);
   }
@@ -359,7 +444,7 @@ async function manejar(req, res) {
 }
 
 const servidor = http.createServer((req, res) => {
-  manejar(req, res).catch((e) => {
+  contexto.run(null, () => manejar(req, res)).catch((e) => {
     console.error(new Date().toISOString(), req.method, req.url, e);
     if (!res.headersSent) {
       responder(res, e.estado || 500, vistas.error({ titulo: 'Algo salió mal', mensaje: e.estado ? e.message : 'Error interno. Intenta de nuevo.' }));
@@ -369,7 +454,7 @@ const servidor = http.createServer((req, res) => {
 
 servidor.headersTimeout = 20000;
 servidor.requestTimeout = 300000; // traer datos de Postiz puede tardar
-servidor.listen(PUERTO, () => console.log(`Reportes en el puerto ${PUERTO}, datos en ${DATOS}`));
+migrarClientes().then(() => servidor.listen(PUERTO, () => console.log(`Reportes en el puerto ${PUERTO}, datos en ${DATOS}`)));
 
 process.on('SIGTERM', () => servidor.close(() => process.exit(0)));
 

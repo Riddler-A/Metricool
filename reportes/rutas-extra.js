@@ -29,11 +29,6 @@ function demasiados(ip, max = 20, ventanaMs = 3600000) {
   return lista.length > max;
 }
 
-async function nombresConocidos(DATOS, todosReportes) {
-  const [rep, emb, cli] = await Promise.all([todosReportes(), embudos.todos(DATOS), clientes.todos(DATOS)]);
-  return [...rep.map((r) => r.meta?.cliente), ...emb.map((e) => e.cliente), ...cli.map((c) => c.cliente)];
-}
-
 async function camposDe(DATOS, cliente) {
   const embudo = (await embudos.todos(DATOS)).find(
     (e) => String(e.cliente || '').trim().toLowerCase() === String(cliente.cliente || '').trim().toLowerCase()
@@ -91,11 +86,12 @@ async function publicas(req, res, url, h) {
 
 // Rutas del equipo, ya con sesión. `ruta` viene sin el prefijo /reportes.
 async function equipo(req, res, url, ruta, h) {
+  const ve = (x) => h.u.veNombre(x?.cliente);
   const volver = (destino, msj, clave = 'm') => h.redirigir(res, `${destino}${msj ? `?${clave}=${encodeURIComponent(msj)}` : ''}`);
 
   // ----- Enlaces -----
   if (ruta === '/enlaces' || ruta === '/enlaces/') {
-    h.responder(res, 200, vistasExtra.listaEnlaces({ lista: await enlaces.todos(h.DATOS), base: base(req), clientes: await nombresConocidos(h.DATOS, h.todos), mensaje: url.searchParams.get('m'), error: url.searchParams.get('e') }));
+    h.responder(res, 200, vistasExtra.listaEnlaces({ lista: (await enlaces.todos(h.DATOS)).filter(ve), base: base(req), clientes: h.u.clientes().map((c) => c.nombre), mensaje: url.searchParams.get('m'), error: url.searchParams.get('e') }));
     return true;
   }
   if (ruta === '/enlaces/nuevo' && req.method === 'POST') {
@@ -107,10 +103,12 @@ async function equipo(req, res, url, ruta, h) {
     const destino = tipo === 'whatsapp' ? enlaces.whatsapp(f.numero, f.mensaje) : String(f.destino || '').trim();
     let error = '';
     if (!cliente || !nombre) error = 'Escribe el cliente y el nombre del enlace.';
+    else if (!h.u.veNombre(cliente)) error = 'Ese cliente no existe o no lo tienes asignado.';
     else if (!enlaces.slugValido(slug)) error = 'El nombre del enlace corto solo puede llevar minúsculas, números y guiones (máximo 40).';
     else if (!destino || !enlaces.destinoValido(destino)) error = tipo === 'whatsapp' ? 'Revisa el número de WhatsApp (10 dígitos, o con lada de país).' : 'La dirección debe empezar con https:// o http://';
     else if (await enlaces.leer(h.DATOS, slug)) error = `Ya existe un enlace llamado "${slug}". Elige otro nombre.`;
     if (error) return volver(`${R}/enlaces/`, error, 'e'), true;
+    h.bd.asegurarCliente(cliente);
     await enlaces.guardar(h.DATOS, {
       slug,
       cliente,
@@ -130,7 +128,7 @@ async function equipo(req, res, url, ruta, h) {
   let m = /^\/enlaces\/([a-z0-9-]{1,40})\/(pausar|reanudar|borrar)$/.exec(ruta);
   if (m && req.method === 'POST') {
     const enlace = await enlaces.leer(h.DATOS, m[1]);
-    if (!enlace) return volver(`${R}/enlaces/`, 'Ese enlace ya no existe.', 'e'), true;
+    if (!enlace || !ve(enlace)) return volver(`${R}/enlaces/`, 'Ese enlace ya no existe.', 'e'), true;
     if (m[2] === 'borrar') {
       await enlaces.borrar(h.DATOS, m[1]);
       return volver(`${R}/enlaces/`, 'Enlace movido a la papelera.'), true;
@@ -141,13 +139,15 @@ async function equipo(req, res, url, ruta, h) {
 
   // ----- Registro de clientes -----
   if (ruta === '/clientes' || ruta === '/clientes/') {
-    h.responder(res, 200, vistasExtra.listaRegistros({ lista: await clientes.todos(h.DATOS), base: base(req), clientes: await nombresConocidos(h.DATOS, h.todos), mensaje: url.searchParams.get('m') }));
+    h.responder(res, 200, vistasExtra.listaRegistros({ lista: (await clientes.todos(h.DATOS)).filter(ve), base: base(req), clientes: h.u.clientes().map((c) => c.nombre), mensaje: url.searchParams.get('m') }));
     return true;
   }
   if (ruta === '/clientes/nuevo' && req.method === 'POST') {
     const f = Object.fromEntries(new URLSearchParams(await h.leerCuerpo(req, 16 * 1024)));
     const nombre = String(f.cliente || '').trim().slice(0, 80);
     if (!nombre) return volver(`${R}/clientes/`, 'Escribe el nombre del cliente.'), true;
+    if (!h.u.veNombre(nombre)) return volver(`${R}/clientes/`, 'Ese cliente no existe o no lo tienes asignado.'), true;
+    h.bd.asegurarCliente(nombre);
     const existente = clientes.deCliente(await clientes.todos(h.DATOS), nombre);
     if (existente) return h.redirigir(res, `${R}/clientes/${existente.id}?m=${encodeURIComponent('Ese cliente ya tenía registro.')}`), true;
     const nuevo = clientes.nuevo(nombre);
@@ -158,7 +158,7 @@ async function equipo(req, res, url, ruta, h) {
   m = /^\/clientes\/([a-f0-9]{16})(?:\/(llave|quitar|borrar))?$/.exec(ruta);
   if (m) {
     const cliente = await clientes.leer(h.DATOS, m[1]);
-    if (!cliente) return volver(`${R}/clientes/`, 'Ese registro ya no existe.'), true;
+    if (!cliente || !ve(cliente)) return volver(`${R}/clientes/`, 'Ese registro ya no existe.'), true;
     if (!m[2] && req.method === 'GET') {
       h.responder(res, 200, vistasExtra.detalleRegistro({ cliente, base: base(req), campos: await camposDe(h.DATOS, cliente), mensaje: url.searchParams.get('m') }));
       return true;

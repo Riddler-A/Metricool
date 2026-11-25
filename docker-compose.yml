@@ -212,6 +212,8 @@ services:
       POSTIZ_INTERNO: 'http://postiz:5000/api'
       # Para armar los enlaces que se comparten (redes.alexisconsultor.com/r/… y /c/…)
       URL_PUBLICA: ${POSTIZ_URL}
+      # Correo del primer administrador (con el que inicia sesión en Postiz)
+      REPORTES_ADMIN: ${REPORTES_ADMIN:-}
     volumes:
       - ./reportes:/app:ro
       - reportes-data:/home/node

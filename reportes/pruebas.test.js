@@ -464,3 +464,156 @@ test('Traer datos del cliente: clics de enlaces y registro al reporte', async (t
   const nada = await datosDelCliente(dir, 'Nadie', '2026-10-01', '2026-10-31', { inicio: '2026-08-31', fin: '2026-09-30' });
   assert.equal(nada.hayAlgo, false);
 });
+
+// ---------- Equipo, permisos, Laboratorio e Ideas (con el servidor de verdad) ----------
+
+const fsE = require('node:fs');
+const osE = require('node:os');
+const pathE = require('node:path');
+const { spawn } = require('node:child_process');
+
+test('equipo: amarre de cuenta, roles y versiones', () => {
+  const bd = require('./equipo').abrir(':memory:', 'Jefe@x.mx');
+  assert.equal(bd.identificar({ id: '9', email: 'otro@x.mx' }), null);
+  assert.equal(bd.identificar({ id: '1', email: 'jefe@x.mx' }).esAdmin, true);
+  assert.equal(bd.identificar({ id: '2', email: 'jefe@x.mx' }), null, 'otra cuenta con el mismo correo no hereda');
+  assert.throws(() => bd.quitarMiembro('jefe@x.mx'));
+  assert.throws(() => bd.guardarMiembro({ email: 'a@x.mx', rol: 'constructor' }));
+  const c = bd.asegurarCliente('Café');
+  assert.equal(bd.asegurarCliente('  CAFÉ ').id, c.id);
+  const d = bd.crear('pilar', c.id, { nombre: 'A' }, 'a');
+  assert.equal(bd.cambiar(d.id, 1, { nombre: 'B' }, 'a').version, 2);
+  assert.equal(bd.cambiar(d.id, 1, { nombre: 'C' }, 'b'), null);
+  assert.equal(bd.borrar(d.id, 1, 'b'), false);
+  bd.crear('marca', c.id, {}, 'a');
+  assert.throws(() => bd.crear('marca', c.id, {}, 'a'), /UNIQUE/);
+  bd.cerrar();
+});
+
+test('contenido: limpia referencias, enlaces y rangos', () => {
+  const { limpiar } = require('./contenido');
+  assert.equal(limpiar('idea', { titulo: 'x', pilar: 'ajeno' }, { pilar: ['mio'] }).pilar, '');
+  assert.equal(limpiar('idea', { titulo: 'x', objetivo: 'constructor' }).objetivo, '');
+  assert.throws(() => limpiar('idea', { titulo: 'x', enlace: 'javascript:alert(1)' }));
+  assert.throws(() => limpiar('pilar', { nombre: 'x', proporcion: '101' }));
+  assert.throws(() => limpiar('idea', { titulo: ' ' }));
+});
+
+test('servidor: permisos por cliente y aviso de choques', async (t) => {
+  const USU = { jefe: 1, estra: 2, crea: 3, extra: 4 };
+  const falso = http.createServer((req, res) => {
+    const q = /auth=(\w+)/.exec(req.headers.cookie || '')?.[1];
+    res.setHeader('content-type', 'application/json');
+    if (req.url.endsWith('/user/self') && USU[q]) return res.end(JSON.stringify({ id: String(USU[q]), email: `${q}@x.mx`, role: 'SUPERADMIN' }));
+    if (req.url.includes('/integrations/list')) return res.end('{"integrations":[]}');
+    res.statusCode = 401;
+    res.end('{}');
+  });
+  await new Promise((ok) => falso.listen(0, '127.0.0.1', ok));
+  const dir = fsE.mkdtempSync(pathE.join(osE.tmpdir(), 'equipo-'));
+  const puerto = 20000 + Math.floor(Math.random() * 20000);
+  const hijo = spawn(process.execPath, [pathE.join(__dirname, 'server.js')], {
+    env: { ...process.env, PORT: String(puerto), DATOS_REPORTES: dir, REPORTES_ADMIN: 'jefe@x.mx', POSTIZ_INTERNO: `http://127.0.0.1:${falso.address().port}` },
+  });
+  t.after(async () => {
+    const fin = new Promise((ok) => hijo.once('exit', ok));
+    hijo.kill('SIGKILL');
+    await fin;
+    falso.closeAllConnections();
+    falso.close();
+    fsE.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await new Promise((ok, mal) => {
+    hijo.stdout.on('data', (d) => String(d).includes('puerto') && ok());
+    hijo.stderr.on('data', (d) => console.error(String(d)));
+    hijo.once('exit', () => mal(new Error('el servidor no arrancó')));
+  });
+  const B = `http://127.0.0.1:${puerto}`;
+  const ir = async (quien, ruta, cuerpo, origen = B) => {
+    const r = await fetch(`${B}/reportes${ruta}`, {
+      method: cuerpo ? 'POST' : 'GET', redirect: 'manual', headers: { cookie: `auth=${quien}`, ...(cuerpo ? { origin: origen } : {}) },
+      body: cuerpo ? new URLSearchParams(cuerpo) : undefined,
+    });
+    return { s: r.status, l: decodeURIComponent(r.headers.get('location') || ''), t: await r.text() };
+  };
+  const idDe = (r) => /([a-f0-9]{16})/.exec(r.l)[1];
+  const version = (h) => /name="version" value="([^"]*)"/.exec(h)[1];
+
+  assert.match((await ir('nadie', '/')).l, /auth\/login/);
+  assert.equal((await ir('extra', '/')).s, 403, 'SUPERADMIN de Postiz sin acceso dado no entra');
+  assert.equal((await ir('jefe', '/marcas/nuevo', { nombre: 'X' }, 'https://malo.mx')).s, 403);
+
+  const A = idDe(await ir('jefe', '/marcas/nuevo', { nombre: 'Café A' }));
+  const C = idDe(await ir('jefe', '/marcas/nuevo', { nombre: 'Barbería B' }));
+  await ir('jefe', '/equipo/guardar', { email: 'estra@x.mx', rol: 'estratega', clientes: A });
+  await ir('jefe', '/equipo/guardar', { email: 'crea@x.mx', rol: 'creativo', clientes: A });
+
+  // Cliente ajeno: nada, en ningún espacio.
+  for (const q of ['estra', 'crea']) {
+    for (const ruta of [`/lab/${C}`, `/ideas/${C}`, '/equipo']) assert.equal((await ir(q, ruta)).s, 404, `${q} ${ruta}`);
+    assert.equal((await ir(q, `/ideas/${C}/rapida`, { titulo: 'x' })).s, 404);
+    assert.equal((await ir(q, '/equipo/guardar', { email: `${q}@x.mx`, rol: 'admin' })).s, 404);
+    assert.equal((await ir(q, '/marcas/nuevo', { nombre: 'Z' })).s, 404);
+    assert.doesNotMatch((await ir(q, '/marcas/')).t, /Barbería/);
+  }
+
+  // Creativo: ideas sí; laboratorio solo lectura; reportes no.
+  assert.match((await ir('crea', '/')).l, /marcas/);
+  for (const ruta of ['/embudos/', '/enlaces/', '/clientes/']) assert.equal((await ir('crea', ruta)).s, 404);
+  assert.equal((await ir('crea', '/nuevo', { a: 1 })).s, 404);
+  assert.equal((await ir('crea', `/lab/${A}/pilar/nuevo`, { nombre: 'P' })).s, 404);
+  const idea = /ideas\/[a-f0-9]{16}\/([a-f0-9]{16})/.exec((await ir('crea', `/ideas/${A}/nueva`, { titulo: '<b>Hola</b>' })).l)[1];
+  const pag = (await ir('crea', `/ideas/${A}/${idea}`)).t;
+  assert.ok(!pag.includes('<b>Hola</b>'));
+  assert.equal((await ir('crea', `/ideas/${A}/${idea}/estado`, { estado: 'aprobada', version: 1 })).s, 404);
+  assert.equal((await ir('jefe', `/ideas/${C}/${idea}`)).s, 404, 'la idea de un cliente no se abre desde otro');
+
+  // Choque: quien guarda tarde no pisa y conserva lo suyo.
+  assert.equal((await ir('estra', `/ideas/${A}/${idea}`, { titulo: 'De estra', version: 1 })).s, 303);
+  const ch = await ir('crea', `/ideas/${A}/${idea}`, { titulo: 'De crea', version: 1 });
+  assert.equal(ch.s, 409);
+  assert.match(ch.t, /De estra/);
+  assert.match(ch.t, /value="De crea"/);
+  assert.match((await ir('estra', `/ideas/${A}/${idea}/estado`, { estado: 'aprobada', version: 2 })).l, /aprobada/);
+  assert.equal((await ir('crea', `/ideas/${A}/${idea}`, { titulo: 'x', version: 3 })).s, 404);
+  assert.match((await ir('estra', `/lab/${A}/pilar/nuevo`, { nombre: 'Educar', objetivo: 'servir', proporcion: 40 })).l, /Guardado/);
+  assert.match((await ir('crea', `/lab/${A}`)).t, /suman 40%/);
+
+  // Reportes y embudos: filtro por cliente y choque.
+  const rep = idDe(await ir('jefe', '/nuevo', { a: 1 }));
+  let v = version((await ir('jefe', `/${rep}/editar`)).t);
+  assert.equal((await ir('estra', `/${rep}/editar`)).s, 404);
+  const g = (q, cliente, ver) => ir(q, `/${rep}/guardar`, { 'meta.cliente': cliente, version: ver, accion: 'guardar' });
+  assert.equal((await g('jefe', 'Café A', v)).s, 303);
+  assert.equal((await g('estra', 'Café A', v)).s, 409);
+  v = version((await ir('estra', `/${rep}/editar`)).t);
+  const rech = await g('estra', 'Barbería B', v);
+  assert.equal(rech.s, 403);
+  assert.equal(version(rech.t), v);
+  const dos = await Promise.all([g('jefe', 'Café A', v), g('estra', 'Café A', v)]);
+  assert.deepEqual(dos.map((x) => x.s).sort(), [303, 409], 'al mismo tiempo solo pasa uno');
+  v = version((await ir('jefe', `/${rep}/editar`)).t);
+  await g('jefe', 'Barbería B', v);
+  for (const a of ['editar', 'ver']) assert.equal((await ir('estra', `/${rep}/${a}`)).s, 404);
+  assert.equal((await ir('estra', `/${rep}/borrar`, { a: 1 })).s, 404);
+  assert.doesNotMatch((await ir('estra', '/')).t, /Barbería/);
+
+  const emb = idDe(await ir('jefe', '/embudos/nuevo', { cliente: 'Barbería B', plantilla: 'local' }));
+  assert.equal((await ir('estra', `/embudos/${emb}/editar`)).s, 404);
+  assert.match((await ir('estra', '/embudos/nuevo', { cliente: 'Barbería B' })).l, /uno de tus clientes/);
+  const ve = version((await ir('jefe', `/embudos/${emb}/editar`)).t);
+  assert.equal((await ir('jefe', `/embudos/${emb}/guardar`, { cliente: 'Barbería B', nombre: 'n', version: ve })).s, 303);
+  assert.equal((await ir('jefe', `/embudos/${emb}/guardar`, { cliente: 'Barbería B', nombre: 'n2', version: ve })).s, 409);
+
+  // Enlaces y registros.
+  await ir('jefe', '/enlaces/nuevo', { cliente: 'Barbería B', nombre: 'Web', slug: 'barb', destino: 'https://b.mx' });
+  assert.match((await ir('estra', '/enlaces/nuevo', { cliente: 'Barbería B', nombre: 'W', slug: 'z', destino: 'https://b.mx' })).l, /no lo tienes/);
+  assert.match((await ir('estra', '/enlaces/barb/borrar', { a: 1 })).l, /ya no existe/);
+  const reg = idDe(await ir('jefe', '/clientes/nuevo', { cliente: 'Barbería B' }));
+  assert.match((await ir('estra', `/clientes/${reg}`)).l, /ya no existe/);
+  for (const ruta of ['/enlaces/', '/clientes/']) assert.doesNotMatch((await ir('estra', ruta)).t, /Barbería/);
+
+  // Quitar el acceso surte efecto de inmediato.
+  await ir('jefe', '/equipo/quitar', { email: 'crea@x.mx' });
+  assert.equal((await ir('crea', '/marcas/')).s, 403);
+});
