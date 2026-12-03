@@ -125,7 +125,8 @@ async function cuentasMeta(codigo) {
 function urlTiktok(estado) {
   const c = config();
   if (!c.tiktokId || !c.tiktokSecreto) throw new Error('Faltan TIKTOK_CLIENT_ID y TIKTOK_CLIENT_SECRET en el servidor.');
-  const q = new URLSearchParams({ client_key: c.tiktokId, scope: PERMISOS_TIKTOK.join(','), response_type: 'code', redirect_uri: vuelta('tiktok'), state: estado });
+  // disable_auto_auth: TikTok siempre muestra la pantalla de autorización (deja cambiar de cuenta).
+  const q = new URLSearchParams({ client_key: c.tiktokId, scope: PERMISOS_TIKTOK.join(','), response_type: 'code', redirect_uri: vuelta('tiktok'), state: estado, disable_auto_auth: '1' });
   return `${TT_AUTH}?${q}`;
 }
 
