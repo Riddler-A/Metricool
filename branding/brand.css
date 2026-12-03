@@ -170,3 +170,15 @@ svg[width="101"][height="33"][viewBox="0 0 101 33"] > * {
 [class~="from-[#622aff]" i]:hover {
   background-color: var(--prisma-terracota-oscuro) !important;
 }
+
+/* Agente: "En construcción" encima de la página de Postiz, sin tapar el menú */
+#prisma-construccion {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+  background: #F6F4F0; color: #000; font-family: 'Inter', system-ui, sans-serif;
+}
+.prisma-construccion-caja { max-width: 520px; text-align: center; }
+.prisma-construccion-caja h1 { font-family: 'Fraunces', Georgia, serif; font-size: 30px; font-weight: 700; margin: 18px 0 12px; color: #000; }
+.prisma-construccion-caja h1::after { content: ''; display: block; width: 56px; height: 3px; background: #C49D3A; margin: 14px auto 0; }
+.prisma-construccion-caja p { color: #4A4A4A; font-size: 15px; line-height: 1.6; margin: 0 0 10px; }
+.prisma-construccion-caja a { color: #A85C32; font-weight: 600; }

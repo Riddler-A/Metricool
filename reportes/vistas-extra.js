@@ -43,7 +43,7 @@ function listaEnlaces({ lista, base, clientes, mensaje, error }) {
   return pagina({
     titulo: 'Enlaces rastreables',
     css: 'formulario.css',
-    cuerpo: `${encabezado(`<a href="${R}/">Reportes</a> / Enlaces`)}
+    cuerpo: `${encabezado()}
 <main class="contenedor">
   ${mensaje ? `<p class="aviso exito">${esc(mensaje)}</p>` : ''}
   ${error ? `<p class="aviso">${esc(error)}</p>` : ''}
@@ -95,7 +95,7 @@ function listaRegistros({ lista, base, clientes, mensaje }) {
   return pagina({
     titulo: 'Registro de clientes',
     css: 'formulario.css',
-    cuerpo: `${encabezado(`<a href="${R}/">Reportes</a> / Registro de clientes`)}
+    cuerpo: `${encabezado()}
 <main class="contenedor">
   ${mensaje ? `<p class="aviso exito">${esc(mensaje)}</p>` : ''}
   <h1>Registro de clientes</h1>
@@ -127,7 +127,7 @@ function detalleRegistro({ cliente, base, campos, mensaje }) {
   return pagina({
     titulo: `Registro de ${cliente.cliente}`,
     css: 'formulario.css',
-    cuerpo: `${encabezado(`<a href="${R}/">Reportes</a> / <a href="${R}/clientes/">Registro de clientes</a> / ${esc(cliente.cliente)}`)}
+    cuerpo: `${encabezado(`<a href="${R}/clientes/">Registro de clientes</a> / ${esc(cliente.cliente)}`)}
 <main class="contenedor">
   ${mensaje ? `<p class="aviso exito">${esc(mensaje)}</p>` : ''}
   <h1>${esc(cliente.cliente)}</h1>

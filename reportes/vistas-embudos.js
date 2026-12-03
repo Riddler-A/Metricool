@@ -46,7 +46,7 @@ function lista({ embudos, mensaje }) {
   return pagina({
     titulo: 'Embudos',
     css: 'formulario.css',
-    cuerpo: `${encabezado(`<a href="${R}/">Reportes</a> / Embudos`)}
+    cuerpo: `${encabezado()}
 <main class="contenedor">
   ${mensaje ? `<p class="aviso exito">${esc(mensaje)}</p>` : ''}
   <h1>Embudos de clientes</h1>
@@ -80,7 +80,7 @@ function editor({ embudo, mensaje, usos, alerta }) {
   return pagina({
     titulo: `Embudo de ${embudo.cliente || 'cliente'}`,
     css: 'formulario.css',
-    cuerpo: `${encabezado(`<a href="${R}/">Reportes</a> / <a href="${R}/embudos/">Embudos</a> / ${esc(embudo.cliente || embudo.nombre)}`)}
+    cuerpo: `${encabezado(`<a href="${R}/embudos/">Embudos</a> / ${esc(embudo.cliente || embudo.nombre)}`)}
 <main class="contenedor">
   ${mensaje ? `<p class="aviso exito">${esc(mensaje)}</p>` : ''}
   <form method="post" action="${R}/embudos/${esc(embudo.id)}/guardar" id="formulario-embudo">

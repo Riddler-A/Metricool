@@ -214,6 +214,14 @@ services:
       URL_PUBLICA: ${POSTIZ_URL}
       # Correo del primer administrador (con el que inicia sesión en Postiz)
       REPORTES_ADMIN: ${REPORTES_ADMIN:-}
+      # Estadísticas: conexión directa con cada red para traer también lo publicado
+      # fuera de Postiz. Usa las mismas apps de Meta y Google que Postiz.
+      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      # Cifra los permisos de cada red guardados en la base. Si no se define, usa JWT_SECRET.
+      LLAVE_CONEXIONES: ${LLAVE_CONEXIONES:-${JWT_SECRET}}
     volumes:
       - ./reportes:/app:ro
       - reportes-data:/home/node

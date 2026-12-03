@@ -617,3 +617,83 @@ test('servidor: permisos por cliente y aviso de choques', async (t) => {
   await ir('jefe', '/equipo/quitar', { email: 'crea@x.mx' });
   assert.equal((await ir('crea', '/marcas/')).s, 403);
 });
+
+// ---------- Estadísticas: cuentas conectadas directo a cada red ----------
+
+test('redes-bd cifra los permisos, guarda publicaciones y desconecta', () => {
+  const redesBd = require('./redes-bd');
+  const bd = redesBd.abrir(':memory:', 'llave-de-prueba');
+  const id = bd.guardarCuenta({ red: 'facebook', externo: '9', nombre: 'Página', token: 'secreto-123', cliente: 'c1', autor: 'a@x.mx' });
+  assert.equal(id, 'facebook:9');
+  assert.equal(bd.cuentaConToken(id).token, 'secreto-123');
+  assert.equal(bd.cuenta(id).token, undefined, 'la vista pública no expone el permiso');
+  bd.guardarPublicacion(id, { id: 'p1', fecha: '2026-11-10T15:00:00.000Z', formato: 'Imagen', metricas: { alcance: 10 } });
+  bd.guardarPublicacion(id, { id: 'p1', fecha: '2026-11-10T15:00:00.000Z', formato: 'Imagen', metricas: { alcance: 25 } });
+  assert.equal(bd.publicaciones([id], '2026-11-01', '2026-11-30')[0].metricas.alcance, 25);
+  assert.equal(bd.evolucion(id, 'p1').length, 1, 'una foto por día');
+  bd.desconectar(id);
+  assert.equal(bd.cuentas().length, 0);
+  assert.equal(bd.cuentaConToken(id), null);
+  // Con otra llave no se puede leer.
+  const c = redesBd.cifrador('otra').cifrar('hola');
+  assert.throws(() => redesBd.cifrador('mala').descifrar(c));
+});
+
+test('sincroniza Facebook e Instagram aunque la red ya no acepte alguna métrica', async () => {
+  const pedidos = [];
+  const hoy = new Date().toISOString();
+  const graph = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    pedidos.push(u.pathname + '?' + (u.searchParams.get('metric') || ''));
+    const json = (o, s = 200) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+    const metric = u.searchParams.get('metric') || '';
+    if (u.pathname.endsWith('/insights') && metric.includes('post_impressions_unique')) return json({ error: { message: 'metric no válida', code: 100 } }, 400);
+    if (u.pathname === '/pag1/published_posts') return json({ data: [{ id: 'pag1_77', message: 'Hola', created_time: hoy, permalink_url: 'https://facebook.com/pag1/posts/77', attachments: { data: [{ type: 'photo' }] }, reactions: { summary: { total_count: 5 } }, comments: { summary: { total_count: 2 } }, shares: { count: 1 } }] });
+    if (u.pathname === '/pag1_77/insights') return json({ data: metric.split(',').map((m) => ({ name: m, values: [{ value: m === 'post_total_media_view_unique' ? 300 : 40 }] })) });
+    if (u.pathname === '/ig1/media') return json({ data: [{ id: 'm1', caption: 'Reel', media_type: 'VIDEO', media_product_type: 'REELS', permalink: 'https://instagram.com/reel/abc', timestamp: hoy, like_count: 9, comments_count: 3 }] });
+    if (u.pathname === '/m1/insights') return json({ data: metric.split(',').map((m) => ({ name: m, values: [{ value: m === 'reach' ? 500 : m === 'saved' ? 7 : 2 }] })) });
+    if (u.pathname.endsWith('/insights')) return json({ data: [] });
+    if (u.pathname === '/pag1' || u.pathname === '/ig1') return json({ followers_count: 1234 });
+    json({ data: [] });
+  });
+  await new Promise((ok) => graph.listen(0, ok));
+  process.env.GRAPH_BASE = `http://127.0.0.1:${graph.address().port}`;
+  delete require.cache[require.resolve('./redes-api')];
+  const api = require('./redes-api');
+  const bd = require('./redes-bd').abrir(':memory:', 'k');
+  try {
+    const fb = bd.guardarCuenta({ red: 'facebook', externo: 'pag1', nombre: 'Página', token: 't' });
+    const ig = bd.guardarCuenta({ red: 'instagram', externo: 'ig1', nombre: 'IG', token: 't' });
+    assert.equal(await api.sincronizar(bd, fb), 1);
+    assert.equal(await api.sincronizar(bd, ig), 1);
+    assert.equal(bd.cuenta(fb).error, null);
+    const [pf] = bd.publicaciones([fb], '2000-01-01', '2100-01-01');
+    assert.equal(pf.formato, 'Imagen');
+    assert.equal(pf.metricas.alcance, 300, 'usa la métrica nueva cuando la vieja ya no existe');
+    assert.equal(pf.metricas.interacciones, 8, 'likes + comentarios + compartidos');
+    const [pi] = bd.publicaciones([ig], '2000-01-01', '2100-01-01');
+    assert.equal(pi.formato, 'Reel');
+    assert.equal(pi.metricas.alcance, 500);
+    assert.equal(pi.metricas.guardados, 7);
+    assert.ok(api._retiradas.has('fbpost:post_impressions_unique'), 'recuerda la métrica retirada');
+    const seguidores = bd.diario([fb], '2000-01-01', '2100-01-01').find((d) => d.metrica === 'seguidores');
+    assert.equal(seguidores.valor, 1234);
+  } finally {
+    graph.close();
+    delete process.env.GRAPH_BASE;
+  }
+});
+
+test('marca qué publicaciones salieron de Postiz y con qué pilar', () => {
+  const { marcarPostiz } = require('./rutas-estadisticas');
+  const pubs = [
+    { id: 'pag1_77', enlace: 'https://facebook.com/pag1/posts/77' },
+    { id: 'm1', enlace: 'https://instagram.com/reel/abc/' },
+    { id: 'm2', enlace: 'https://instagram.com/p/zzz/' },
+  ];
+  marcarPostiz(pubs, [
+    { releaseURL: 'https://www.facebook.com/77', tags: [{ tag: { name: 'Educación' } }] },
+    { releaseURL: 'https://instagram.com/reel/abc', tags: [] },
+  ]);
+  assert.deepEqual(pubs.map((p) => [p.origen, p.pilar]), [['postiz', 'Educación'], ['postiz', ''], ['fuera', '']]);
+});

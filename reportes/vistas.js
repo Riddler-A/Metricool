@@ -61,13 +61,64 @@ ${cuerpo}
 </html>`;
 }
 
+// Íconos del menú (trazo de 1.6, heredan el color del texto).
+const ICONOS = {
+  estadisticas: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  publicaciones: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 15l5-5 4 4 3-3 6 6"/>',
+  reportes: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 17v-3M12 17v-6M15 17v-2"/>',
+  embudos: '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
+  enlaces: '<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>',
+  registro: '<path d="M9 4h6v3H9zM7 5H5v16h14V5h-2M9 12h6M9 16h4"/>',
+  clientes: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 4a4 4 0 0 1 0 8M22 21c0-3-2-5-4-6"/>',
+  conexiones: '<path d="M8 12h8M6 7a5 5 0 0 0 0 10h2M18 7a5 5 0 0 1 0 10h-2"/>',
+  equipo: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+  volver: '<path d="M15 18l-6-6 6-6"/>',
+};
+const icono = (n) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONOS[n]}</svg>`;
+
+// [grupo, [[ruta, nombre, ícono, quién lo ve, patrón de "activo"]]]
+const MENU = [
+  ['Analizar', [
+    ['/estadisticas', 'Estadísticas', 'estadisticas', 'estratega', /^\/estadisticas(\/|$)(?!publicaciones)/],
+    ['/estadisticas/publicaciones', 'Publicaciones', 'publicaciones', 'estratega', /^\/estadisticas\/publicaciones/],
+    ['/', 'Reportes PDF', 'reportes', 'estratega', /^\/([a-f0-9]{16}\/|$)/],
+    ['/embudos/', 'Embudos', 'embudos', 'estratega', /^\/embudos/],
+  ]],
+  ['Planear', [
+    ['/marcas/', 'Clientes, Laboratorio e Ideas', 'clientes', 'todos', /^\/(marcas|lab|ideas)/],
+  ]],
+  ['Medir ventas', [
+    ['/enlaces/', 'Enlaces rastreables', 'enlaces', 'estratega', /^\/enlaces/],
+    ['/clientes/', 'Registro de clientes', 'registro', 'estratega', /^\/clientes/],
+  ]],
+  ['Ajustes', [
+    ['/conexiones/', 'Conexiones', 'conexiones', 'estratega', /^\/conexiones/],
+    ['/equipo', 'Equipo', 'equipo', 'admin', /^\/equipo/],
+  ]],
+];
+
 function encabezado(subtitulo) {
   const u = contexto.getStore();
-  const ligas = [['/marcas/', 'Clientes'], ...(u?.estratega ? [['/', 'Reportes'], ['/embudos/', 'Embudos'], ['/enlaces/', 'Enlaces'], ['/clientes/', 'Registro de clientes']] : []), ...(u?.esAdmin ? [['/equipo', 'Equipo']] : [])];
-  return `<header class="barra">
-  <a class="marca" href="${R}/"><img src="/prisma-brand/simbolo-negro.png" alt="" width="28" height="29"><span>Prisma CN</span></a>
-  <nav>${ligas.map(([r, n]) => `<a href="${R}${r}">${n}</a>`).join('')}<a href="/launches">Volver a Postiz</a></nav>
-</header>${subtitulo ? `<p class="migas">${subtitulo}</p>` : ''}`;
+  const ruta = String(u?.ruta || '').replace(/^\/reportes/, '') || '/';
+  const puede = (quien) => quien === 'todos' || (quien === 'estratega' ? u?.estratega : u?.esAdmin);
+  const grupos = MENU.map(([g, items]) => {
+    const visibles = items.filter((i) => puede(i[3]));
+    if (!visibles.length) return '';
+    return `<p class="menu-grupo">${g}</p>${visibles
+      .map(([r, n, ic, , patron]) => `<a href="${R}${r}"${patron.test(ruta) ? ' aria-current="page"' : ''}>${icono(ic)}<span>${n}</span></a>`)
+      .join('')}`;
+  }).join('');
+  return `<input type="checkbox" id="menu-abrir" class="menu-check" aria-hidden="true">
+<aside class="menu" aria-label="Menú de Prisma CN">
+  <div class="menu-tope">
+    <a class="marca" href="${R}/marcas/"><img src="/prisma-brand/simbolo-negro.png" alt="" width="26" height="27"><span>Prisma CN</span></a>
+    <label for="menu-abrir" class="menu-boton" title="Abrir o cerrar el menú"><span></span><span></span><span></span><b class="solo-lector">Menú</b></label>
+  </div>
+  <nav>${grupos}
+    <a class="menu-volver" href="/launches">${icono('volver')}<span>Volver a Postiz</span></a>
+  </nav>
+  ${u ? `<p class="menu-quien">${esc(u.nombre)}<small>${esc({ admin: 'Administrador', estratega: 'Estratega', creativo: 'Creativo' }[u.rol] || '')}</small></p>` : ''}
+</aside>${subtitulo ? `<p class="migas">${subtitulo}</p>` : ''}`;
 }
 
 // ---------- Lista ----------
@@ -248,7 +299,7 @@ function formulario({ reporte, cuentas, errorCuentas, mensaje, embudos: listaEmb
   return pagina({
     titulo: m.cliente ? `Reporte de ${m.cliente}` : 'Reporte nuevo',
     css: 'formulario.css',
-    cuerpo: `${encabezado(`<a href="${R}/">Reportes</a> / ${esc(m.cliente || 'Reporte nuevo')}`)}
+    cuerpo: `${encabezado(`<a href="${R}/">Reportes PDF</a> / ${esc(m.cliente || 'Reporte nuevo')}`)}
 <main class="contenedor">
 <form method="post" action="${R}/${esc(reporte.id)}/guardar" id="formulario">
   <input type="hidden" name="version" value="${esc(reporte.actualizado)}">

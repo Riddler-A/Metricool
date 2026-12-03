@@ -202,4 +202,12 @@ async function traerDatos(cookie, { inicio, fin, cuentas: ids }) {
   };
 }
 
-module.exports = { sesion, cuentas, traerDatos };
+// Todo lo publicado desde Postiz en el rango, con su enlace y etiquetas (pilar). Sirve
+// para marcar en Estadísticas qué salió de Postiz y a qué pilar pertenece.
+async function publicadas(cookie, inicio, fin) {
+  const q = new URLSearchParams({ startDate: `${inicio}T00:00:00.000Z`, endDate: `${fin}T23:59:59.999Z` });
+  const resp = await pedir(cookie, `/posts?${q}`);
+  return (resp.p ?? resp.posts ?? []).map(expandir).filter((p) => p.state === 'PUBLISHED' && p.releaseURL);
+}
+
+module.exports = { sesion, cuentas, traerDatos, publicadas };

@@ -106,3 +106,8 @@ if (formulario) {
   formulario.addEventListener('submit', () => { cambios = false; });
   window.addEventListener('beforeunload', (e) => { if (cambios) e.preventDefault(); });
 }
+
+// Listas que guardan al elegir (por ejemplo, el cliente de una cuenta conectada).
+document.addEventListener('change', (e) => {
+  if (e.target.matches('select[data-enviar-al-cambiar]')) e.target.form.requestSubmit();
+});

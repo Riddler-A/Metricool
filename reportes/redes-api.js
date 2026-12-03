@@ -1,0 +1,392 @@
+// Conexión directa con Facebook, Instagram (vía página de Facebook) y YouTube.
+// Trae TODAS las publicaciones de la cuenta, sin importar si salieron de Postiz, de la
+// app de la red o de otra herramienta, con sus métricas, y las métricas diarias.
+//
+// Las redes cambian y retiran métricas seguido (Meta quitó "impresiones" en 2025-2026):
+// por eso cada métrica se pide de forma tolerante; si una ya no existe se recuerda y se
+// sigue con las demás.
+
+const VERSION = process.env.GRAPH_VERSION || 'v24.0';
+const GRAPH = process.env.GRAPH_BASE || `https://graph.facebook.com/${VERSION}`;
+const FB_DIALOGO = `https://www.facebook.com/${VERSION}/dialog/oauth`;
+const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_TOKEN = process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
+const YT = process.env.YOUTUBE_BASE || 'https://www.googleapis.com/youtube/v3';
+const YTA = process.env.YOUTUBE_ANALYTICS_BASE || 'https://youtubeanalytics.googleapis.com/v2';
+
+const PERMISOS_META = [
+  'pages_show_list', 'pages_read_engagement', 'pages_read_user_content', 'read_insights',
+  'business_management', 'instagram_basic', 'instagram_manage_insights',
+];
+const PERMISOS_GOOGLE = ['https://www.googleapis.com/auth/youtube.readonly', 'https://www.googleapis.com/auth/yt-analytics.readonly'];
+
+const config = () => ({
+  publica: (process.env.URL_PUBLICA || '').replace(/\/$/, ''),
+  metaId: process.env.FACEBOOK_APP_ID || '',
+  metaSecreto: process.env.FACEBOOK_APP_SECRET || '',
+  googleId: process.env.YOUTUBE_CLIENT_ID || '',
+  googleSecreto: process.env.YOUTUBE_CLIENT_SECRET || '',
+});
+const vuelta = (red) => `${config().publica}/reportes/conexiones/${red}/vuelta`;
+const dia = (d) => new Date(d).toISOString().slice(0, 10);
+const haceDias = (n) => dia(Date.now() - n * 86400000);
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class ErrorRed extends Error {
+  constructor(mensaje, codigo, estado) {
+    super(mensaje);
+    this.codigo = codigo;
+    this.estado = estado;
+  }
+}
+
+async function pedirJson(url, opciones = {}) {
+  const r = await fetch(url, { ...opciones, signal: AbortSignal.timeout(30000) });
+  let j = {};
+  try {
+    j = await r.json();
+  } catch {}
+  if (!r.ok || j.error) {
+    const e = j.error || {};
+    const msg = typeof e === 'string' ? `${e}: ${j.error_description || ''}` : e.message || `Error ${r.status}`;
+    throw new ErrorRed(msg, e.code ?? e.status, r.status);
+  }
+  return j;
+}
+
+// ---------- Inicio de sesión con cada red ----------
+
+function urlMeta(estado) {
+  const c = config();
+  if (!c.metaId || !c.metaSecreto) throw new Error('Faltan FACEBOOK_APP_ID y FACEBOOK_APP_SECRET en el servidor.');
+  const q = new URLSearchParams({ client_id: c.metaId, redirect_uri: vuelta('meta'), state: estado, scope: PERMISOS_META.join(','), response_type: 'code' });
+  return `${FB_DIALOGO}?${q}`;
+}
+
+function urlGoogle(estado) {
+  const c = config();
+  if (!c.googleId || !c.googleSecreto) throw new Error('Faltan YOUTUBE_CLIENT_ID y YOUTUBE_CLIENT_SECRET en el servidor.');
+  const q = new URLSearchParams({
+    client_id: c.googleId, redirect_uri: vuelta('google'), response_type: 'code', state: estado,
+    scope: PERMISOS_GOOGLE.join(' '), access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true',
+  });
+  return `${GOOGLE_AUTH}?${q}`;
+}
+
+// Devuelve las páginas de Facebook y cuentas de Instagram que la persona autorizó, con su
+// permiso de página (no vence mientras la persona siga siendo admin de la página).
+async function cuentasMeta(codigo) {
+  const c = config();
+  const corto = await pedirJson(`${GRAPH}/oauth/access_token?${new URLSearchParams({ client_id: c.metaId, client_secret: c.metaSecreto, redirect_uri: vuelta('meta'), code: codigo })}`);
+  const largo = await pedirJson(`${GRAPH}/oauth/access_token?${new URLSearchParams({ grant_type: 'fb_exchange_token', client_id: c.metaId, client_secret: c.metaSecreto, fb_exchange_token: corto.access_token })}`);
+  const lista = [];
+  let url = `${GRAPH}/me/accounts?${new URLSearchParams({ fields: 'id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}', limit: '100', access_token: largo.access_token })}`;
+  for (let i = 0; url && i < 5; i++) {
+    const r = await pedirJson(url);
+    for (const p of r.data || []) {
+      lista.push({ red: 'facebook', externo: p.id, nombre: p.name, usuario: '', foto: p.picture?.data?.url || '', token: p.access_token });
+      const ig = p.instagram_business_account;
+      if (ig) lista.push({ red: 'instagram', externo: ig.id, nombre: ig.name || ig.username, usuario: ig.username, foto: ig.profile_picture_url || '', token: p.access_token, padre: `facebook:${p.id}` });
+    }
+    url = r.paging?.next;
+  }
+  return lista;
+}
+
+async function tokenGoogle(params) {
+  const c = config();
+  return pedirJson(GOOGLE_TOKEN, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: c.googleId, client_secret: c.googleSecreto, ...params }),
+  });
+}
+
+async function cuentasGoogle(codigo) {
+  const t = await tokenGoogle({ code: codigo, grant_type: 'authorization_code', redirect_uri: vuelta('google') });
+  if (!t.refresh_token) throw new Error('Google no entregó el permiso permanente. Quita el acceso en myaccount.google.com/permissions y vuelve a conectar.');
+  const r = await pedirJson(`${YT}/channels?part=snippet&mine=true`, { headers: { authorization: `Bearer ${t.access_token}` } });
+  return (r.items || []).map((ch) => ({
+    red: 'youtube', externo: ch.id, nombre: ch.snippet?.title, usuario: ch.snippet?.customUrl || '',
+    foto: ch.snippet?.thumbnails?.default?.url || '', token: t.access_token, refresco: t.refresh_token,
+  }));
+}
+
+// ---------- Métricas tolerantes (Meta) ----------
+
+const retiradas = new Set(); // "tipo:métrica" que la red ya no acepta
+
+// Pide varias métricas de insights; si la red rechaza alguna, las prueba una por una.
+async function insights(objeto, tipo, metricas, params, token) {
+  const vivas = metricas.filter((m) => !retiradas.has(`${tipo}:${m}`));
+  if (!vivas.length) return [];
+  const url = (ms) => `${GRAPH}/${objeto}/insights?${new URLSearchParams({ metric: ms.join(','), ...params, access_token: token })}`;
+  try {
+    return (await pedirJson(url(vivas))).data || [];
+  } catch (e) {
+    if (e.codigo !== 100 && e.estado !== 400) throw e;
+  }
+  const res = [];
+  for (const m of vivas) {
+    try {
+      res.push(...((await pedirJson(url([m]))).data || []));
+    } catch (e) {
+      if (e.codigo === 100 || e.estado === 400) retiradas.add(`${tipo}:${m}`);
+      else throw e;
+    }
+  }
+  return res;
+}
+
+const valorDe = (v) => (typeof v === 'number' ? v : v && typeof v === 'object' ? Object.values(v).reduce((a, b) => a + (Number(b) || 0), 0) : Number(v) || 0);
+const ultimo = (serie) => valorDe(serie.values?.at(-1)?.value ?? serie.total_value?.value);
+
+async function todasLasPaginas(url, hasta, fechaDe, max = 20) {
+  const items = [];
+  for (let i = 0; url && i < max; i++) {
+    const r = await pedirJson(url);
+    const data = r.data || r.items || [];
+    items.push(...data);
+    if (!data.length || (hasta && fechaDe(data.at(-1)) < hasta)) break;
+    url = r.paging?.next;
+  }
+  return items;
+}
+
+// ---------- Facebook ----------
+
+const FORMATO_FB = { photo: 'Imagen', video_inline: 'Video', video_autoplay: 'Video', video: 'Video', album: 'Carrusel', share: 'Enlace', link: 'Enlace', native_templates: 'Otro', event: 'Otro' };
+
+async function sincronizarFacebook(bd, cuenta, { desde }) {
+  const t = cuenta.token;
+  const campos = 'id,message,created_time,permalink_url,full_picture,status_type,attachments{media_type,type},shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)';
+  const posts = await todasLasPaginas(
+    `${GRAPH}/${cuenta.externo}/published_posts?${new URLSearchParams({ fields: campos, since: String(Math.floor(Date.parse(desde) / 1000)), limit: '50', access_token: t })}`,
+    desde, (p) => p.created_time
+  );
+  for (const p of posts) {
+    const tipoAdj = p.attachments?.data?.[0]?.type || p.attachments?.data?.[0]?.media_type || '';
+    const formato = /reel/i.test(p.status_type || '') ? 'Reel' : FORMATO_FB[tipoAdj] || (p.full_picture ? 'Imagen' : 'Texto');
+    const m = {
+      likes: p.reactions?.summary?.total_count ?? 0,
+      comentarios: p.comments?.summary?.total_count ?? 0,
+      compartidos: p.shares?.count ?? 0,
+    };
+    try {
+      const ins = await insights(p.id, 'fbpost', ['post_total_media_view_unique', 'post_impressions_unique', 'post_media_view', 'post_impressions', 'post_clicks', 'post_video_views'], {}, t);
+      for (const s of ins) {
+        const v = ultimo(s);
+        if (s.name === 'post_total_media_view_unique' || (s.name === 'post_impressions_unique' && m.alcance === undefined)) m.alcance = v;
+        if (s.name === 'post_media_view' || (s.name === 'post_impressions' && m.vistas === undefined)) m.vistas = v;
+        if (s.name === 'post_clicks') m.clics = v;
+        if (s.name === 'post_video_views') m.reproducciones = v;
+      }
+    } catch (e) {
+      if (e.codigo === 190) throw e; // permiso vencido
+    }
+    bd.guardarPublicacion(cuenta.id, { id: p.id, fecha: new Date(p.created_time).toISOString(), formato, texto: p.message, enlace: p.permalink_url, miniatura: p.full_picture, metricas: completar(m) });
+  }
+
+  // Métricas diarias de la página (máximo 90 días por petición).
+  const mapa = {
+    page_daily_follows_unique: 'nuevos', page_daily_unfollows_unique: 'perdidos', page_total_media_view_unique: 'alcance',
+    page_impressions_unique: 'alcance', page_media_view: 'vistas', page_post_engagements: 'interacciones', page_views_total: 'visitas_perfil', page_follows: 'seguidores',
+  };
+  let inicio = desde.slice(0, 10);
+  while (inicio < dia(Date.now())) {
+    const fin = [dia(Date.parse(inicio) + 89 * 86400000), dia(Date.now())].sort()[0];
+    const series = await insights(cuenta.externo, 'fbpage', Object.keys(mapa), { period: 'day', since: inicio, until: dia(Date.parse(fin) + 86400000) }, t).catch(() => []);
+    for (const s of series) {
+      for (const v of s.values || []) {
+        // end_time marca el fin del día: el dato es del día anterior.
+        const f = dia(Date.parse(v.end_time) - 86400000);
+        const nombre = mapa[s.name];
+        if (nombre === 'alcance' && s.name === 'page_impressions_unique' && series.some((x) => x.name === 'page_total_media_view_unique')) continue;
+        bd.guardarDiario(cuenta.id, f, nombre, valorDe(v.value));
+      }
+    }
+    inicio = dia(Date.parse(fin) + 86400000);
+  }
+  const info = await pedirJson(`${GRAPH}/${cuenta.externo}?${new URLSearchParams({ fields: 'followers_count,fan_count', access_token: t })}`).catch(() => ({}));
+  bd.guardarDiario(cuenta.id, dia(Date.now()), 'seguidores', info.followers_count ?? info.fan_count);
+  return posts.length;
+}
+
+// ---------- Instagram ----------
+
+function formatoIg(p) {
+  if (p.media_product_type === 'REELS') return 'Reel';
+  if (p.media_product_type === 'STORY') return 'Historia';
+  return { CAROUSEL_ALBUM: 'Carrusel', VIDEO: 'Video', IMAGE: 'Imagen' }[p.media_type] || 'Otro';
+}
+
+const MAPA_IG = { reach: 'alcance', views: 'vistas', saved: 'guardados', shares: 'compartidos', total_interactions: 'interacciones', likes: 'likes', comments: 'comentarios', profile_visits: 'visitas_perfil', follows: 'seguidores_ganados', ig_reels_avg_watch_time: 'tiempo_promedio', replies: 'respuestas' };
+
+async function sincronizarInstagram(bd, cuenta, { desde }) {
+  const t = cuenta.token;
+  const campos = 'id,caption,media_type,media_product_type,permalink,thumbnail_url,media_url,timestamp,like_count,comments_count';
+  const posts = await todasLasPaginas(`${GRAPH}/${cuenta.externo}/media?${new URLSearchParams({ fields: campos, limit: '50', access_token: t })}`, desde, (p) => p.timestamp);
+  const historias = await todasLasPaginas(`${GRAPH}/${cuenta.externo}/stories?${new URLSearchParams({ fields: campos, access_token: t })}`, null, () => '', 2).catch(() => []);
+  let n = 0;
+  for (const p of [...posts.filter((x) => x.timestamp >= desde), ...historias.map((h) => ({ ...h, media_product_type: 'STORY' }))]) {
+    const formato = formatoIg(p);
+    const m = { likes: p.like_count ?? 0, comentarios: p.comments_count ?? 0 };
+    const pedir = formato === 'Historia'
+      ? ['reach', 'views', 'replies', 'shares', 'total_interactions', 'follows', 'profile_visits']
+      : ['reach', 'views', 'saved', 'shares', 'total_interactions', 'likes', 'comments', 'follows', 'profile_visits', ...(formato === 'Reel' ? ['ig_reels_avg_watch_time'] : [])];
+    try {
+      for (const s of await insights(p.id, `ig${formato}`, pedir, {}, t)) {
+        if (MAPA_IG[s.name]) m[MAPA_IG[s.name]] = ultimo(s);
+      }
+      if (m.tiempo_promedio) m.tiempo_promedio = Math.round(m.tiempo_promedio / 100) / 10; // ms → s
+    } catch (e) {
+      if (e.codigo === 190) throw e;
+    }
+    bd.guardarPublicacion(cuenta.id, { id: p.id, fecha: new Date(p.timestamp).toISOString(), formato, texto: p.caption, enlace: p.permalink, miniatura: p.thumbnail_url || p.media_url, metricas: completar(m) });
+    n++;
+  }
+
+  // Alcance y seguidores nuevos por día (Instagram entrega máx. 30 días por petición).
+  const hoy = dia(Date.now());
+  for (let inicio = [desde.slice(0, 10), haceDias(29)].sort()[1]; inicio < hoy; ) {
+    const fin = [dia(Date.parse(inicio) + 29 * 86400000), hoy].sort()[0];
+    const series = await insights(cuenta.externo, 'igcuenta', ['reach', 'follower_count'], { period: 'day', since: inicio, until: fin }, t).catch(() => []);
+    for (const s of series) for (const v of s.values || []) bd.guardarDiario(cuenta.id, dia(Date.parse(v.end_time) - 86400000), s.name === 'reach' ? 'alcance' : 'nuevos', valorDe(v.value));
+    inicio = dia(Date.parse(fin) + 86400000);
+  }
+  // Totales por día (vistas, visitas al perfil, clics al sitio…): un día por petición,
+  // solo los que faltan de los últimos 30.
+  const totales = { views: 'vistas', profile_views: 'visitas_perfil', total_interactions: 'interacciones', website_clicks: 'clics', accounts_engaged: 'cuentas_interactuaron' };
+  const ya = bd.diasConMetrica(cuenta.id, 'interacciones', haceDias(30));
+  for (let i = 30; i >= 1; i--) {
+    const f = haceDias(i);
+    if (ya.has(f) && i > 2) continue;
+    const series = await insights(cuenta.externo, 'igtotal', Object.keys(totales), { metric_type: 'total_value', period: 'day', since: f, until: dia(Date.parse(f) + 86400000) }, t).catch(() => []);
+    for (const s of series) bd.guardarDiario(cuenta.id, f, totales[s.name], valorDe(s.total_value?.value));
+  }
+  const info = await pedirJson(`${GRAPH}/${cuenta.externo}?${new URLSearchParams({ fields: 'followers_count,follows_count,media_count', access_token: t })}`).catch(() => ({}));
+  bd.guardarDiario(cuenta.id, hoy, 'seguidores', info.followers_count);
+  return n;
+}
+
+// ---------- YouTube ----------
+
+const segundos = (iso) => {
+  const m = /P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || '');
+  return m ? (Number(m[1] || 0) * 86400) + (Number(m[2] || 0) * 3600) + (Number(m[3] || 0) * 60) + Number(m[4] || 0) : 0;
+};
+
+async function sincronizarYoutube(bd, cuenta, { desde }) {
+  const t = await tokenGoogle({ refresh_token: cuenta.refresco, grant_type: 'refresh_token' });
+  const h = { headers: { authorization: `Bearer ${t.access_token}` } };
+  const canal = (await pedirJson(`${YT}/channels?part=contentDetails,statistics&id=${encodeURIComponent(cuenta.externo)}`, h)).items?.[0];
+  if (!canal) throw new Error('No se encontró el canal.');
+  const ids = [];
+  let pagina = '';
+  for (let i = 0; i < 10; i++) {
+    const r = await pedirJson(`${YT}/playlistItems?${new URLSearchParams({ part: 'contentDetails', playlistId: canal.contentDetails.relatedPlaylists.uploads, maxResults: '50', ...(pagina ? { pageToken: pagina } : {}) })}`, h);
+    const items = r.items || [];
+    ids.push(...items.filter((x) => (x.contentDetails.videoPublishedAt || '') >= desde).map((x) => x.contentDetails.videoId));
+    if (!r.nextPageToken || !items.length || (items.at(-1).contentDetails.videoPublishedAt || '') < desde) break;
+    pagina = r.nextPageToken;
+  }
+  // Métricas por video desde YouTube Analytics (compartidos, minutos vistos, retención…).
+  const extra = {};
+  const hoy = dia(Date.now());
+  try {
+    const r = await pedirJson(`${YTA}/reports?${new URLSearchParams({ ids: 'channel==MINE', startDate: '2005-01-01', endDate: hoy, metrics: 'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained', dimensions: 'video', sort: '-views', maxResults: '200' })}`, h);
+    const cols = (r.columnHeaders || []).map((c) => c.name);
+    for (const fila of r.rows || []) extra[fila[0]] = Object.fromEntries(cols.map((c, i) => [c, fila[i]]));
+  } catch {}
+  for (let i = 0; i < ids.length; i += 50) {
+    const r = await pedirJson(`${YT}/videos?part=snippet,statistics,contentDetails&id=${ids.slice(i, i + 50).join(',')}`, h);
+    for (const v of r.items || []) {
+      const s = v.statistics || {};
+      const x = extra[v.id] || {};
+      const dur = segundos(v.contentDetails?.duration);
+      const m = {
+        vistas: Number(s.viewCount || 0), likes: Number(s.likeCount || 0), comentarios: Number(s.commentCount || 0),
+        ...(x.shares !== undefined ? { compartidos: x.shares } : {}),
+        ...(x.estimatedMinutesWatched !== undefined ? { minutos_vistos: x.estimatedMinutesWatched } : {}),
+        ...(x.averageViewDuration !== undefined ? { tiempo_promedio: x.averageViewDuration } : {}),
+        ...(x.averageViewPercentage !== undefined ? { retencion: Math.round(x.averageViewPercentage * 10) / 10 } : {}),
+        ...(x.subscribersGained !== undefined ? { seguidores_ganados: x.subscribersGained } : {}),
+        duracion: dur,
+      };
+      bd.guardarPublicacion(cuenta.id, {
+        id: v.id, fecha: new Date(v.snippet.publishedAt).toISOString(), formato: dur && dur <= 180 ? 'Short' : 'Video',
+        texto: `${v.snippet.title}\n\n${v.snippet.description || ''}`.trim(), enlace: `https://www.youtube.com/watch?v=${v.id}`,
+        miniatura: v.snippet.thumbnails?.medium?.url || v.snippet.thumbnails?.default?.url, metricas: completar(m),
+      });
+    }
+  }
+  try {
+    const r = await pedirJson(`${YTA}/reports?${new URLSearchParams({ ids: 'channel==MINE', startDate: desde.slice(0, 10), endDate: hoy, metrics: 'views,estimatedMinutesWatched,likes,comments,shares,subscribersGained,subscribersLost', dimensions: 'day', sort: 'day' })}`, h);
+    const cols = (r.columnHeaders || []).map((c) => c.name);
+    for (const fila of r.rows || []) {
+      const o = Object.fromEntries(cols.map((c, i) => [c, fila[i]]));
+      bd.guardarDiario(cuenta.id, o.day, 'vistas', o.views);
+      bd.guardarDiario(cuenta.id, o.day, 'minutos_vistos', o.estimatedMinutesWatched);
+      bd.guardarDiario(cuenta.id, o.day, 'interacciones', (o.likes || 0) + (o.comments || 0) + (o.shares || 0));
+      bd.guardarDiario(cuenta.id, o.day, 'nuevos', o.subscribersGained);
+      bd.guardarDiario(cuenta.id, o.day, 'perdidos', o.subscribersLost);
+    }
+  } catch {}
+  bd.guardarDiario(cuenta.id, hoy, 'seguidores', Number(canal.statistics?.subscriberCount || 0) || null);
+  return ids.length;
+}
+
+// Interacciones = likes + comentarios + compartidos + guardados (si la red no las da).
+function completar(m) {
+  const r = Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined && v !== null && !Number.isNaN(Number(v))).map(([k, v]) => [k, Number(v)]));
+  if (r.interacciones === undefined) r.interacciones = ['likes', 'comentarios', 'compartidos', 'guardados'].reduce((a, k) => a + (r[k] || 0), 0);
+  return r;
+}
+
+// ---------- Sincronización ----------
+
+const SINCRONIZAR = { facebook: sincronizarFacebook, instagram: sincronizarInstagram, youtube: sincronizarYoutube };
+const enCurso = new Map();
+
+// La primera vez trae 180 días; después, los últimos 45 (las métricas siguen cambiando).
+async function sincronizar(bd, id) {
+  if (enCurso.has(id)) return enCurso.get(id);
+  const tarea = (async () => {
+    const cuenta = bd.cuentaConToken(id);
+    if (!cuenta) return 0;
+    const desde = `${haceDias(cuenta.sincronizado ? 45 : 180)}T00:00:00.000Z`;
+    try {
+      const n = await SINCRONIZAR[cuenta.red](bd, cuenta, { desde });
+      bd.marcarSincronizada(id);
+      return n;
+    } catch (e) {
+      const msg = e.codigo === 190 || /invalid_grant/i.test(e.message)
+        ? 'El permiso venció o se quitó. Vuelve a conectar la cuenta.'
+        : e.message;
+      bd.marcarSincronizada(id, msg);
+      return 0;
+    } finally {
+      enCurso.delete(id);
+    }
+  })();
+  enCurso.set(id, tarea);
+  return tarea;
+}
+
+const sincronizando = (id) => enCurso.has(id);
+
+async function sincronizarTodas(bd) {
+  for (const c of bd.cuentas()) {
+    await sincronizar(bd, c.id);
+    await espera(2000);
+  }
+}
+
+// Cada 6 horas, empezando un minuto después de arrancar.
+function programar(bd) {
+  const correr = () => sincronizarTodas(bd).catch((e) => console.error('Sincronización:', e.message));
+  setTimeout(correr, 60000).unref();
+  setInterval(correr, 6 * 3600000).unref();
+}
+
+module.exports = { urlMeta, urlGoogle, cuentasMeta, cuentasGoogle, sincronizar, sincronizando, programar, completar, config, vuelta, _retiradas: retiradas };

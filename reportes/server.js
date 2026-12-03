@@ -21,6 +21,9 @@ const contexto = require('./contexto');
 const equipo = require('./equipo');
 const rutasEspacios = require('./rutas-espacios');
 const vistasEspacios = require('./vistas-espacios');
+const redesBd = require('./redes-bd');
+const redesApi = require('./redes-api');
+const rutasEstadisticas = require('./rutas-estadisticas');
 
 const PUERTO = Number(process.env.PORT || 8080);
 const DATOS = process.env.DATOS_REPORTES || '/data';
@@ -34,6 +37,8 @@ const ESTATICOS = {
   'reporte.js': 'text/javascript; charset=utf-8',
   'embudo.js': 'text/javascript; charset=utf-8',
   'extra.js': 'text/javascript; charset=utf-8',
+  'estadisticas.js': 'text/javascript; charset=utf-8',
+  'estadisticas.css': 'text/css; charset=utf-8',
 };
 
 // El embudo de un reporte: el elegido, o si nunca se eligió, el del mismo cliente.
@@ -55,6 +60,8 @@ function camposEmbudo(cuerpo) {
 
 fs.mkdirSync(PAPELERA, { recursive: true });
 const bd = equipo.abrir(DATOS, process.env.REPORTES_ADMIN);
+const redes = redesBd.abrir(DATOS, process.env.LLAVE_CONEXIONES);
+if (process.env.NODE_ENV !== 'test' && !process.env.SIN_SINCRONIZAR) redesApi.programar(redes);
 
 // ---------- Almacenamiento (un JSON por reporte) ----------
 
@@ -201,6 +208,7 @@ async function manejar(req, res) {
 
   const u = bd.identificar(usuario);
   if (!u) return responder(res, 403, vistasEspacios.sinAcceso(!!bd.raiz));
+  u.ruta = url.pathname;
   contexto.enterWith(u);
   const noEncontrado = () => responder(res, 404, vistas.error({ titulo: 'No encontrado', mensaje: 'No existe o no tienes acceso.' }));
 
@@ -214,6 +222,10 @@ async function manejar(req, res) {
   }
   // De aquí en adelante (reportes, embudos, enlaces y registros) es para estrategas.
   if (!u.estratega) return ruta === '/' ? redirigir(res, `${R}/marcas/`) : noEncontrado();
+  if (/^\/(conexiones|estadisticas)(\/|$)/.test(ruta)) {
+    if (await rutasEstadisticas.atender(req, res, url, ruta, { ...ayudas, bd, u, redes, noEncontrado })) return;
+    return noEncontrado();
+  }
   const verReporte = (r) => (r.meta?.cliente ? u.veNombre(r.meta.cliente) : u.esAdmin || r.autor === u.email);
   const misReportes = async () => (await todos()).filter(verReporte);
   const misEmbudos = async () => (await embudos.todos(DATOS)).filter((e) => u.veNombre(e.cliente));

@@ -64,6 +64,10 @@ abierto) con una capa visual de Prisma CN. Dirección final: https://redes.alexi
 - [x] **Instalada y encendida en el servidor** (25-nov-2026): Docker 29.10.1 + swap de 4 GB (Alexis, con su usuario sudo). verificar.sh sin fallas. Ojo: el servidor no puede bajar imágenes de ghcr.io por IPv6 (GitHub corta la conexión); para actualizar Postiz usa `ssh … 'python3 - && cd ~/postiz-imagen && tar -cf - . | docker load && rm -rf ~/postiz-imagen' < scripts/bajar-postiz-ipv4.py` (cambia TAG en el script) y luego `docker compose up -d --pull never`.
 - [ ] **Urgente:** crear las cuentas y cerrar el registro (paso E); poner REPORTES_ADMIN; respaldo diario (paso F).
 
+- [ ] **Estadísticas nuevas (3-dic-2026):** subir, agregar las dos direcciones de regreso
+  (Meta y Google, ver README «Estadísticas y Conexiones»), activar YouTube Analytics API y
+  conectar las cuentas en Prisma → Conexiones.
+
 ## 3. Qué bloquea (lo hace Alexis, no la IA)
 
 1. **Docker no está instalado en el servidor.** Se instala con `root` (README, paso 2).

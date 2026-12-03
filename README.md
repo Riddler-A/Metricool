@@ -274,6 +274,37 @@ Cómo funciona:
   dos cambios al mismo registro o enlace se aplican en orden, sin aviso; las fotos las puede abrir
   cualquier miembro que tenga su dirección (nombre al azar). Estos permisos no limitan Postiz.
 
+## Estadísticas y Conexiones
+
+`/reportes/estadisticas` reemplaza a «Estadísticas» de Postiz (el menú de Postiz y `/analytics` llevan ahí).
+Los datos **no** salen de Postiz: cada cuenta se conecta directo con su red en
+`/reportes/conexiones`, así se traen **todas** las publicaciones, también las que se suben
+desde el celular, Meta Business Suite u otra herramienta. Se cruzan con Postiz para marcar
+qué salió de ahí y con qué pilar (etiqueta).
+
+- **Redes:** Facebook (páginas), Instagram profesional (vía su página) y YouTube.
+- **Se actualiza** cada 6 horas (botón «Actualizar» para forzarlo). La primera vez trae 6 meses;
+  después refresca los últimos 45 días. Cada actualización guarda una foto de las métricas de
+  cada publicación para ver cómo crecen.
+- **Pestañas:** Resumen (indicadores con cambio vs. periodo anterior o año pasado, evolución
+  configurable, desgloses por formato/red/pilar/origen, mejores publicaciones), Publicaciones
+  (tabla con columnas elegibles, orden, filtros, cuadrícula, CSV y detalle de cada una),
+  Audiencia y comparativa de cuentas, Mejores horarios (mapa día × hora) y Explorador (armar
+  cualquier gráfica o tabla: agrupar, separar, métrica, cálculo y tipo de vista).
+- **Datos:** `estadisticas.db` en el volumen de reportes. Los permisos de cada red van cifrados con
+  `LLAVE_CONEXIONES` (si falta, `JWT_SECRET`). Desconectar borra el permiso de inmediato; con la
+  casilla «borrar también» se eliminan sus publicaciones y métricas.
+- **Para que funcione en el servidor** hay que registrar estas direcciones de regreso:
+  - Meta → Inicio de sesión con Facebook → URI de redireccionamiento OAuth válidos:
+    `https://redes.alexisconsultor.com/reportes/conexiones/meta/vuelta`
+  - Google Cloud → Credenciales → cliente OAuth → URI de redireccionamiento autorizados:
+    `https://redes.alexisconsultor.com/reportes/conexiones/google/vuelta`
+    y activar **YouTube Analytics API** en Biblioteca de APIs.
+
+El menú de Postiz también cambia: «Reportes» ahora se llama **Prisma** (abre el espacio con
+menú lateral: Estadísticas, Publicaciones, Reportes PDF, Embudos, Clientes, Enlaces, Registro,
+Conexiones y Equipo) y **Agente** muestra «En construcción» hasta que exista.
+
 ## 6. Conectar Facebook e Instagram (app de Meta)
 
 1. En [developers.facebook.com](https://developers.facebook.com) crea una app de tipo **Business**.
