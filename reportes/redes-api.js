@@ -21,6 +21,8 @@ const PERMISOS_META = [
   'business_management', 'instagram_basic', 'instagram_manage_insights',
 ];
 const PERMISOS_TIKTOK = ['user.info.basic', 'user.info.profile', 'user.info.stats', 'video.list'];
+const PERMISOS_ANUNCIOS = ['ads_read', 'business_management'];
+const PERMISOS_GA4 = ['https://www.googleapis.com/auth/analytics.readonly'];
 const PERMISOS_GOOGLE = ['https://www.googleapis.com/auth/youtube.readonly', 'https://www.googleapis.com/auth/yt-analytics.readonly'];
 
 const config = () => ({
@@ -61,29 +63,51 @@ async function pedirJson(url, opciones = {}) {
 
 // ---------- Inicio de sesión con cada red ----------
 
-function urlMeta(estado) {
+// auth_type=rerequest hace que Facebook vuelva a preguntar qué páginas compartir.
+function urlMeta(estado, permisos = PERMISOS_META) {
   const c = config();
   if (!c.metaId || !c.metaSecreto) throw new Error('Faltan FACEBOOK_APP_ID y FACEBOOK_APP_SECRET en el servidor.');
-  const q = new URLSearchParams({ client_id: c.metaId, redirect_uri: vuelta('meta'), state: estado, scope: PERMISOS_META.join(','), response_type: 'code' });
+  const q = new URLSearchParams({ client_id: c.metaId, redirect_uri: vuelta('meta'), state: estado, scope: permisos.join(','), response_type: 'code', auth_type: 'rerequest' });
   return `${FB_DIALOGO}?${q}`;
 }
 
-function urlGoogle(estado) {
+const urlAnuncios = (estado) => urlMeta(estado, PERMISOS_ANUNCIOS);
+
+function urlGoogle(estado, permisos = PERMISOS_GOOGLE) {
   const c = config();
   if (!c.googleId || !c.googleSecreto) throw new Error('Faltan YOUTUBE_CLIENT_ID y YOUTUBE_CLIENT_SECRET en el servidor.');
   const q = new URLSearchParams({
     client_id: c.googleId, redirect_uri: vuelta('google'), response_type: 'code', state: estado,
-    scope: PERMISOS_GOOGLE.join(' '), access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true',
+    scope: permisos.join(' '), access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true',
   });
   return `${GOOGLE_AUTH}?${q}`;
 }
 
 // Devuelve las páginas de Facebook y cuentas de Instagram que la persona autorizó, con su
 // permiso de página (no vence mientras la persona siga siendo admin de la página).
-async function cuentasMeta(codigo) {
+const urlGa4 = (estado) => urlGoogle(estado, PERMISOS_GA4);
+
+async function tokenMetaLargo(codigo) {
   const c = config();
   const corto = await pedirJson(`${GRAPH}/oauth/access_token?${new URLSearchParams({ client_id: c.metaId, client_secret: c.metaSecreto, redirect_uri: vuelta('meta'), code: codigo })}`);
-  const largo = await pedirJson(`${GRAPH}/oauth/access_token?${new URLSearchParams({ grant_type: 'fb_exchange_token', client_id: c.metaId, client_secret: c.metaSecreto, fb_exchange_token: corto.access_token })}`);
+  return pedirJson(`${GRAPH}/oauth/access_token?${new URLSearchParams({ grant_type: 'fb_exchange_token', client_id: c.metaId, client_secret: c.metaSecreto, fb_exchange_token: corto.access_token })}`);
+}
+
+// Cuentas publicitarias. El permiso de usuario dura unos 60 días: después hay que reconectar.
+async function cuentasAnuncios(codigo) {
+  const largo = await tokenMetaLargo(codigo);
+  const lista = [];
+  let url = `${GRAPH}/me/adaccounts?${new URLSearchParams({ fields: 'id,name,account_status,currency', limit: '100', access_token: largo.access_token })}`;
+  for (let i = 0; url && i < 5; i++) {
+    const r = await pedirJson(url);
+    for (const a of r.data || []) lista.push({ red: 'meta_ads', externo: a.id, nombre: a.name || a.id, usuario: a.currency || 'MXN', foto: '', token: largo.access_token });
+    url = r.paging?.next;
+  }
+  return lista;
+}
+
+async function cuentasMeta(codigo) {
+  const largo = await tokenMetaLargo(codigo);
   const lista = [];
   let url = `${GRAPH}/me/accounts?${new URLSearchParams({ fields: 'id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}', limit: '100', access_token: largo.access_token })}`;
   for (let i = 0; url && i < 5; i++) {
@@ -156,6 +180,27 @@ async function cuentasGoogle(codigo) {
     red: 'youtube', externo: ch.id, nombre: ch.snippet?.title, usuario: ch.snippet?.customUrl || '',
     foto: ch.snippet?.thumbnails?.default?.url || '', token: t.access_token, refresco: t.refresh_token,
   }));
+}
+
+const GA_ADMIN = process.env.GA_ADMIN_BASE || 'https://analyticsadmin.googleapis.com/v1beta';
+const GA_DATA = process.env.GA_DATA_BASE || 'https://analyticsdata.googleapis.com/v1beta';
+
+async function cuentasGa4(codigo) {
+  const t = await tokenGoogle({ code: codigo, grant_type: 'authorization_code', redirect_uri: vuelta('google') });
+  if (!t.refresh_token) throw new Error('Google no entregó el permiso permanente. Quita el acceso en myaccount.google.com/permissions y vuelve a conectar.');
+  const lista = [];
+  let pagina = '';
+  for (let i = 0; i < 5; i++) {
+    const r = await pedirJson(`${GA_ADMIN}/accountSummaries?pageSize=200${pagina ? `&pageToken=${encodeURIComponent(pagina)}` : ''}`, { headers: { authorization: `Bearer ${t.access_token}` } });
+    for (const a of r.accountSummaries || []) {
+      for (const p of a.propertySummaries || []) {
+        lista.push({ red: 'ga4', externo: String(p.property).replace('properties/', ''), nombre: p.displayName, usuario: a.displayName || '', foto: '', token: t.access_token, refresco: t.refresh_token });
+      }
+    }
+    if (!r.nextPageToken) break;
+    pagina = r.nextPageToken;
+  }
+  return lista;
 }
 
 // ---------- Métricas tolerantes (Meta) ----------
@@ -412,6 +457,95 @@ async function sincronizarTiktok(bd, cuenta, { desde }) {
   return n;
 }
 
+// ---------- Campañas de Meta Ads ----------
+// Por campaña y por día: inversión, impresiones, alcance, clics, resultados (según el
+// objetivo de la campaña), mensajes, clientes potenciales y compras.
+
+const ACCIONES = {
+  link_click: 'clics_enlace', landing_page_view: 'visitas_pagina', lead: 'leads', 'onsite_conversion.lead_grouped': 'leads',
+  'onsite_conversion.messaging_conversation_started_7d': 'mensajes', post_engagement: 'interacciones', video_view: 'reproducciones',
+  purchase: 'compras', 'offsite_conversion.fb_pixel_purchase': 'compras', complete_registration: 'registros', page_engagement: 'interacciones_pagina',
+};
+// Qué cuenta como "resultado" según el objetivo de la campaña.
+const RESULTADO = {
+  OUTCOME_LEADS: ['leads', 'mensajes'], LEAD_GENERATION: ['leads'], MESSAGES: ['mensajes'], OUTCOME_ENGAGEMENT: ['mensajes', 'interacciones'],
+  OUTCOME_TRAFFIC: ['clics_enlace'], LINK_CLICKS: ['clics_enlace'], OUTCOME_SALES: ['compras'], CONVERSIONS: ['compras', 'leads'],
+  OUTCOME_AWARENESS: ['alcance'], REACH: ['alcance'], BRAND_AWARENESS: ['alcance'], VIDEO_VIEWS: ['reproducciones'], POST_ENGAGEMENT: ['interacciones'],
+  OUTCOME_APP_PROMOTION: ['clics_enlace'],
+};
+
+function metricasAnuncio(fila) {
+  const m = {
+    inversion: Number(fila.spend || 0), impresiones: Number(fila.impressions || 0), alcance: Number(fila.reach || 0),
+    clics: Number(fila.clicks || 0), frecuencia: Number(fila.frequency || 0),
+  };
+  for (const a of fila.actions || []) {
+    const k = ACCIONES[a.action_type];
+    if (k) m[k] = Math.max(m[k] || 0, Number(a.value || 0));
+  }
+  const tipos = RESULTADO[fila.objective] || ['clics_enlace'];
+  const k = tipos.find((t) => m[t]) || tipos[0];
+  m.resultados = m[k] || 0;
+  m.tipo_resultado = k;
+  return m;
+}
+
+async function sincronizarAnuncios(bd, cuenta, { desde }) {
+  const t = cuenta.token;
+  const campanas = await todasLasPaginas(`${GRAPH}/${cuenta.externo}/campaigns?${new URLSearchParams({ fields: 'id,name,objective,status,effective_status,daily_budget,lifetime_budget,start_time,stop_time', limit: '200', access_token: t })}`, null, () => '', 10);
+  for (const c of campanas) {
+    const pres = c.daily_budget ? Number(c.daily_budget) / 100 : c.lifetime_budget ? Number(c.lifetime_budget) / 100 : null;
+    bd.guardarCampana(cuenta.id, { id: c.id, nombre: c.name, objetivo: c.objective, estado: c.effective_status || c.status, presupuesto: pres, inicio: c.start_time, fin: c.stop_time });
+  }
+  let n = 0;
+  const hoy = dia(Date.now());
+  for (let inicio = desde.slice(0, 10); inicio <= hoy; ) {
+    const fin = [dia(Date.parse(inicio) + 89 * 86400000), hoy].sort()[0];
+    const filas = await todasLasPaginas(`${GRAPH}/${cuenta.externo}/insights?${new URLSearchParams({
+      level: 'campaign', time_increment: '1', limit: '500', access_token: t,
+      fields: 'campaign_id,campaign_name,objective,spend,impressions,reach,clicks,frequency,actions',
+      time_range: JSON.stringify({ since: inicio, until: fin }),
+    })}`, null, () => '', 40);
+    for (const f of filas) {
+      bd.guardarCampanaDia(cuenta.id, f.campaign_id, f.date_start, metricasAnuncio(f));
+      n++;
+    }
+    inicio = dia(Date.parse(fin) + 86400000);
+  }
+  return n;
+}
+
+// ---------- Google Analytics 4 ----------
+
+async function informeGa4(token, propiedad, cuerpo) {
+  return pedirJson(`${GA_DATA}/properties/${propiedad}:runReport`, {
+    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(cuerpo),
+  });
+}
+const fechaGa = (f) => `${f.slice(0, 4)}-${f.slice(4, 6)}-${f.slice(6, 8)}`;
+
+async function sincronizarGa4(bd, cuenta, { desde }) {
+  const t = await tokenGoogle({ refresh_token: cuenta.refresco, grant_type: 'refresh_token' });
+  const rango = [{ startDate: desde.slice(0, 10), endDate: 'today' }];
+  const nombres = { activeUsers: 'usuarios', newUsers: 'usuarios_nuevos', sessions: 'sesiones', screenPageViews: 'vistas_pagina', engagedSessions: 'sesiones_comprometidas', averageSessionDuration: 'duracion_promedio', keyEvents: 'eventos_clave' };
+  const r = await informeGa4(t.access_token, cuenta.externo, { dateRanges: rango, dimensions: [{ name: 'date' }], metrics: Object.keys(nombres).map((name) => ({ name })), limit: 1000 });
+  const cols = (r.metricHeaders || []).map((h) => nombres[h.name]);
+  for (const fila of r.rows || []) {
+    const f = fechaGa(fila.dimensionValues[0].value);
+    fila.metricValues.forEach((v, i) => bd.guardarDiario(cuenta.id, f, cols[i], Number(v.value)));
+  }
+  const r2 = await informeGa4(t.access_token, cuenta.externo, {
+    dateRanges: rango, dimensions: [{ name: 'date' }, { name: 'sessionDefaultChannelGroup' }, { name: 'sessionSource' }],
+    metrics: [{ name: 'sessions' }, { name: 'activeUsers' }, { name: 'keyEvents' }], limit: 25000,
+  });
+  for (const fila of r2.rows || []) {
+    const [d, canal, fuente] = fila.dimensionValues.map((x) => x.value);
+    const [ses, usu, ev] = fila.metricValues.map((x) => Number(x.value));
+    bd.guardarFuente(cuenta.id, { fecha: fechaGa(d), canal, fuente, sesiones: ses, usuarios: usu, eventos: ev });
+  }
+  return (r.rows || []).length;
+}
+
 // Interacciones = likes + comentarios + compartidos + guardados (si la red no las da).
 function completar(m) {
   const r = Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined && v !== null && !Number.isNaN(Number(v))).map(([k, v]) => [k, Number(v)]));
@@ -421,7 +555,7 @@ function completar(m) {
 
 // ---------- Sincronización ----------
 
-const SINCRONIZAR = { facebook: sincronizarFacebook, instagram: sincronizarInstagram, youtube: sincronizarYoutube, tiktok: sincronizarTiktok };
+const SINCRONIZAR = { facebook: sincronizarFacebook, instagram: sincronizarInstagram, youtube: sincronizarYoutube, tiktok: sincronizarTiktok, meta_ads: sincronizarAnuncios, ga4: sincronizarGa4 };
 const enCurso = new Map();
 
 // La primera vez trae 180 días; después, los últimos 45 (las métricas siguen cambiando).
@@ -465,4 +599,4 @@ function programar(bd) {
   setInterval(correr, 6 * 3600000).unref();
 }
 
-module.exports = { urlMeta, urlGoogle, urlTiktok, cuentasMeta, cuentasGoogle, cuentasTiktok, sincronizar, sincronizando, programar, completar, config, vuelta, _retiradas: retiradas };
+module.exports = { urlMeta, urlGoogle, urlTiktok, urlAnuncios, urlGa4, cuentasMeta, cuentasGoogle, cuentasTiktok, cuentasAnuncios, cuentasGa4, metricasAnuncio, sincronizar, sincronizando, programar, completar, config, vuelta, _retiradas: retiradas };

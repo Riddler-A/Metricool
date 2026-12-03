@@ -13,8 +13,9 @@
   const PALETA = ['#A85C32', '#2470C2', '#2E9A6E', '#9B5BC8', '#C9861A', '#D0487F', '#4F8F1F'];
   const GRIS = '#8A857C';
   const OTROS = '#B9B3A8';
-  const RED = { facebook: 'Facebook', instagram: 'Instagram', youtube: 'YouTube', tiktok: 'TikTok' };
-  const COLOR_RED = { facebook: '#2470C2', instagram: '#D0487F', youtube: '#A85C32', tiktok: '#2E9A6E' };
+  const RED = { facebook: 'Facebook', instagram: 'Instagram', youtube: 'YouTube', tiktok: 'TikTok', meta_ads: 'Meta Ads', ga4: 'Google Analytics 4' };
+  const SOCIALES = new Set(['facebook', 'instagram', 'youtube', 'tiktok']);
+  const COLOR_RED = { facebook: '#2470C2', instagram: '#D0487F', youtube: '#A85C32', tiktok: '#2E9A6E', meta_ads: '#9B5BC8', ga4: '#C9861A' };
   const DIAS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
   const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
@@ -65,8 +66,10 @@
   const nf = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 0 });
   const nf1 = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 });
   const compacto = new Intl.NumberFormat('es-MX', { notation: 'compact', maximumFractionDigits: 1 });
+  let moneda = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
   function fmt(v, f, corto) {
-    if (v === null || v === undefined || Number.isNaN(v)) return '—';
+    if (v === null || v === undefined || Number.isNaN(v) || v === Infinity) return '—';
+    if (f === 'mon') return corto && Math.abs(v) >= 10000 ? `$${compacto.format(v)}` : moneda.format(v);
     if (f === 'pct') return `${nf1.format(v)} %`;
     if (f === 'seg') return v >= 60 ? `${Math.floor(v / 60)} min ${Math.round(v % 60)} s` : `${nf1.format(v)} s`;
     if (corto && Math.abs(v) >= 10000) return compacto.format(v);
@@ -191,7 +194,18 @@
   }
 
   const nombreCuenta = (c) => `${c.nombre} · ${RED[c.red] || ''}`;
-  const cuentasVisibles = () => (datos?.cuentas || []).filter((c) => !est.cliente || c.cliente === est.cliente);
+  // Todo se ve por cliente. Las cuentas sin cliente asignado forman su propio grupo.
+  const claveCliente = (c) => c.cliente || '_sin';
+  function gruposClientes() {
+    const m = new Map();
+    for (const c of datos?.cuentas || []) {
+      const k = claveCliente(c);
+      if (!m.has(k)) m.set(k, { id: k, nombre: c.cliente ? c.clienteNombre || 'Cliente' : 'Sin cliente asignado', cuentas: [] });
+      m.get(k).cuentas.push(c);
+    }
+    return [...m.values()].sort((a, b) => (a.id === '_sin') - (b.id === '_sin') || a.nombre.localeCompare(b.nombre, 'es'));
+  }
+  const cuentasVisibles = () => (datos?.cuentas || []).filter((c) => claveCliente(c) === est.cliente);
   const cuentasElegidas = () => { const v = cuentasVisibles(); return est.cuentas ? v.filter((c) => est.cuentas.includes(c.id)) : v; };
   function pubsDe([a, b]) {
     const ids = new Set(cuentasElegidas().map((c) => c.id));
@@ -403,7 +417,8 @@
     let s = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(cfg.titulo || 'Gráfica de barras')}">`;
     cfg.etiquetas.forEach((e, i) => {
       const y0 = i * fila + 6;
-      s += `<text x="${etiq - 10}" y="${y0 + fila / 2}" class="eje" text-anchor="end">${esc(String(e).length > 26 ? `${String(e).slice(0, 25)}…` : e)}</text>`;
+      const letras = Math.max(6, Math.floor((etiq - 14) / 6.2));
+      s += `<text x="${etiq - 10}" y="${y0 + fila / 2}" class="eje" text-anchor="end"><title>${esc(e)}</title>${esc(String(e).length > letras ? `${String(e).slice(0, letras - 1)}…` : e)}</text>`;
       cfg.series.forEach((se, j) => {
         const v = se.valores[i];
         const h = cfg.series.length > 1 ? 12 : 16;
@@ -531,7 +546,8 @@
   // ---------- Marco de la página ----------
   function marco() {
     const vis = datos.cuentas;
-    const clientes = [...new Map(vis.filter((c) => c.cliente).map((c) => [c.cliente, c.clienteNombre || 'Cliente'])).entries()];
+    const grupos = gruposClientes();
+    const actual = grupos.find((g) => g.id === est.cliente);
     const elegidas = new Set(cuentasElegidas().map((c) => c.id));
     const [a, b] = rangoActual();
     const comp = rangoComparacion([a, b]);
@@ -539,14 +555,15 @@
     const errores = vis.filter((c) => c.error);
     raiz.innerHTML = `
 <header class="est-cabeza">
-  <div><h1>Estadísticas</h1><p class="nota">${fechaLarga(a)} – ${fechaLarga(b)}${comp ? ` · comparado con ${fechaLarga(comp[0])} – ${fechaLarga(comp[1])}` : ''}</p></div>
+  <div><p class="est-cliente">Estadísticas del cliente</p><h1>${esc(actual?.nombre || 'Estadísticas')}</h1><p class="nota">${fechaLarga(a)} – ${fechaLarga(b)}${comp ? ` · comparado con ${fechaLarga(comp[0])} – ${fechaLarga(comp[1])}` : ''}</p></div>
   <div class="est-sinc"><small>${ultima ? `Datos actualizados: ${new Date(ultima).toLocaleString('es-MX', { timeZone: ZONA, dateStyle: 'medium', timeStyle: 'short' })}` : 'Aún no se han traído datos'}</small>
+  <button type="button" class="boton terciario" data-accion="elegir-cliente">Cambiar cliente</button>
   <button type="button" class="boton secundario chico" data-accion="sincronizar">${vis.some((c) => c.actualizando) ? 'Actualizando…' : 'Actualizar datos'}</button></div>
 </header>
 ${errores.length ? `<p class="aviso">${errores.map((c) => `<strong>${esc(c.nombre)}:</strong> ${esc(c.error)}`).join('<br>')} <a href="${BASE}/conexiones/">Ir a Conexiones</a></p>` : ''}
 ${datos.aviso ? `<p class="aviso">${esc(datos.aviso)}</p>` : ''}
 <div class="filtros" role="group" aria-label="Filtros">
-  <label>Cliente<select data-f="cliente"><option value="">Todos</option>${clientes.map(([id, n]) => `<option value="${esc(id)}"${id === est.cliente ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+  <label>Cliente<select data-f="cliente">${grupos.map((g) => `<option value="${esc(g.id)}"${g.id === est.cliente ? ' selected' : ''}>${esc(g.nombre)}</option>`).join('')}</select></label>
   <details class="multi"><summary>Cuentas <b>${elegidas.size}/${cuentasVisibles().length}</b></summary><div class="multi-lista">
     ${cuentasVisibles().map((c) => `<label class="check"><input type="checkbox" data-cuenta="${esc(c.id)}"${elegidas.has(c.id) ? ' checked' : ''}><i class="punto-red ${c.red}"></i>${esc(c.nombre)} <small>${RED[c.red] || ''}</small></label>`).join('')}
     <button type="button" class="boton terciario" data-accion="todas">Todas</button></div></details>
@@ -554,7 +571,7 @@ ${datos.aviso ? `<p class="aviso">${esc(datos.aviso)}</p>` : ''}
   <span class="fechas"${est.periodo === 'custom' ? '' : ' hidden'}><input type="date" data-f="desde" value="${a}" max="${HOY}" aria-label="Desde"> – <input type="date" data-f="hasta" value="${b}" max="${HOY}" aria-label="Hasta"></span>
   <label>Comparar con<select data-f="comparar">${opciones({ anterior: 'Periodo anterior', anio: 'Mismo periodo del año pasado', no: 'No comparar' }, est.comparar)}</select></label>
 </div>
-<nav class="pestanas-est" role="tablist">${Object.entries({ resumen: 'Resumen', publicaciones: 'Publicaciones', audiencia: 'Audiencia y comparativa', horarios: 'Mejores horarios', explorar: 'Explorador' }).map(([k, v]) => `<button type="button" role="tab" data-pestana="${k}" aria-selected="${est.pestana === k}">${v}</button>`).join('')}</nav>
+<nav class="pestanas-est" role="tablist">${Object.entries({ resumen: 'Resumen', publicaciones: 'Publicaciones', audiencia: 'Audiencia y comparativa', horarios: 'Mejores horarios', explorar: 'Explorador', campanas: 'Campañas', web: 'Sitio web' }).map(([k, v]) => `<button type="button" role="tab" data-pestana="${k}" aria-selected="${est.pestana === k}">${v}</button>`).join('')}</nav>
 <div id="vista"></div>
 <aside class="detalle" id="detalle" hidden aria-label="Detalle de la publicación"></aside>`;
   }
@@ -673,7 +690,7 @@ ${datos.aviso ? `<p class="aviso">${esc(datos.aviso)}</p>` : ''}
       series.push({ nombre: `${nombre} (actual)`, color: PALETA[0], valores: base.valores });
     } else {
       const grupos = new Map();
-      for (const cu of cuentasElegidas()) {
+      for (const cu of cuentasElegidas().filter((x) => SOCIALES.has(x.red))) {
         const g = ev.desglose === 'red' ? cu.red : cu.id;
         if (!grupos.has(g)) grupos.set(g, { nombre: ev.desglose === 'red' ? RED[cu.red] : nombreCuenta(cu), ids: [], red: cu.red });
         grupos.get(g).ids.push(cu.id);
@@ -864,7 +881,7 @@ ${datos.aviso ? `<p class="aviso">${esc(datos.aviso)}</p>` : ''}
   function audiencia() {
     const r = rangoActual();
     const c = rangoComparacion(r);
-    const cuentas = cuentasElegidas();
+    const cuentas = cuentasElegidas().filter((x) => SOCIALES.has(x.red));
     const filas = cuentas.map((cu) => {
       const ids = [cu.id];
       const seg = Object.values(serieCuenta('seguidores', r, ids)).filter((v) => v !== null);
@@ -997,17 +1014,274 @@ ${datos.aviso ? `<p class="aviso">${esc(datos.aviso)}</p>` : ''}
     }, { primera: DIMENSIONES[X.dim] });
   }
 
+  // ---------- Elegir cliente ----------
+  function selectorClientes(grupos) {
+    raiz.innerHTML = `<header class="est-cabeza"><div><h1>Estadísticas</h1><p class="nota">Elige un cliente para ver sus redes sociales, campañas y sitio web.</p></div></header>
+<div class="clientes-est">${grupos.map((g) => {
+      const redes = [...new Set(g.cuentas.map((c) => c.red))];
+      return `<button type="button" class="cliente-est" data-cliente="${esc(g.id)}">
+  <strong>${esc(g.nombre)}</strong>
+  <span class="cliente-redes">${redes.map((r) => `<span class="chip-red"><i class="punto-red ${r}"></i>${esc(RED[r] || r)}</span>`).join('')}</span>
+  <small>${g.cuentas.length} ${g.cuentas.length === 1 ? 'cuenta conectada' : 'cuentas conectadas'}</small></button>`;
+    }).join('')}</div>
+<p class="nota">¿Falta un cliente o una red? Conéctala en <a href="${BASE}/conexiones/">Conexiones</a> y asígnale el cliente.</p>`;
+    escribirUrl();
+  }
+
+  function sinConexion(texto, boton) {
+    $('#vista').innerHTML = `<section class="tarjeta-est vacia"><h2>${esc(texto)}</h2><p>Conéctala en Conexiones y asígnala a este cliente.</p><p><a class="boton" href="${BASE}/conexiones/">${esc(boton)}</a></p></section>`;
+  }
+
+  // Tabla ordenable genérica: filas = [{celdas:[{v, t, html}]}]
+  function tablaOrdenable(id, encabezados, filas) {
+    const o = raiz._orden?.[id] || { col: encabezados.findIndex((e) => e.num), dir: -1 };
+    const orden = [...filas].sort((a, b) => {
+      const x = a[o.col]?.v ?? -Infinity;
+      const y = b[o.col]?.v ?? -Infinity;
+      return (x < y ? -1 : x > y ? 1 : 0) * o.dir;
+    });
+    return `<div class="tabla-desliza"><table class="tabla-datos" id="${id}"><thead><tr>${encabezados.map((e, i) => `<th class="${e.num ? 'num ' : ''}ordenable" data-tabla="${id}" data-col="${i}" aria-sort="${o.col === i ? (o.dir > 0 ? 'ascending' : 'descending') : 'none'}"${e.d ? ` title="${esc(e.d)}"` : ''}>${esc(e.n)}</th>`).join('')}</tr></thead>
+<tbody>${orden.map((f) => `<tr>${f.map((c, i) => `<td class="${encabezados[i].num ? 'num' : ''}">${c.html ?? esc(c.t ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  }
+
+  // ---------- Pestaña: Campañas (Meta Ads) ----------
+  const MA = {
+    inversion: { n: 'Inversión', f: 'mon' }, impresiones: { n: 'Impresiones' }, alcance: { n: 'Alcance (suma por día)', d: 'Meta cuenta personas distintas por día; sumar días puede contar a la misma persona más de una vez.' },
+    clics_enlace: { n: 'Clics en el enlace' }, ctr: { n: 'CTR', f: 'pct', d: 'Clics en el enlace ÷ impresiones' }, cpc: { n: 'Costo por clic', f: 'mon' },
+    cpm: { n: 'Costo por mil impresiones', f: 'mon' }, resultados: { n: 'Resultados', d: 'Lo que busca cada campaña según su objetivo: mensajes, clientes potenciales, clics, compras…' },
+    costo_resultado: { n: 'Costo por resultado', f: 'mon' }, mensajes: { n: 'Conversaciones iniciadas' }, leads: { n: 'Clientes potenciales' }, compras: { n: 'Compras' },
+    visitas_pagina: { n: 'Visitas a la página de destino' }, interacciones: { n: 'Interacciones' }, reproducciones: { n: 'Reproducciones de video' },
+  };
+  const NOMBRE_RESULTADO = { leads: 'clientes potenciales', mensajes: 'conversaciones', clics_enlace: 'clics', compras: 'compras', alcance: 'alcance', reproducciones: 'reproducciones', interacciones: 'interacciones' };
+  const OBJETIVO = { OUTCOME_LEADS: 'Clientes potenciales', OUTCOME_ENGAGEMENT: 'Interacción', OUTCOME_TRAFFIC: 'Tráfico', OUTCOME_SALES: 'Ventas', OUTCOME_AWARENESS: 'Reconocimiento', OUTCOME_APP_PROMOTION: 'Promoción de app', MESSAGES: 'Mensajes', LINK_CLICKS: 'Tráfico', REACH: 'Alcance', LEAD_GENERATION: 'Clientes potenciales', CONVERSIONS: 'Conversiones', POST_ENGAGEMENT: 'Interacción', VIDEO_VIEWS: 'Reproducciones', BRAND_AWARENESS: 'Reconocimiento' };
+  const ESTADO = { ACTIVE: 'Activa', PAUSED: 'Pausada', ARCHIVED: 'Archivada', DELETED: 'Borrada', CAMPAIGN_PAUSED: 'Pausada', IN_PROCESS: 'En proceso', WITH_ISSUES: 'Con problemas' };
+
+  function sumarAnuncios(filas) {
+    const t = {};
+    for (const m of filas) for (const [k, v] of Object.entries(m)) if (typeof v === 'number') t[k] = (t[k] || 0) + v;
+    t.ctr = t.impresiones ? ((t.clics_enlace || 0) / t.impresiones) * 100 : null;
+    t.cpc = t.clics_enlace ? t.inversion / t.clics_enlace : null;
+    t.cpm = t.impresiones ? (t.inversion / t.impresiones) * 1000 : null;
+    t.costo_resultado = t.resultados ? t.inversion / t.resultados : null;
+    return t;
+  }
+  function filasAnuncios([a, b], ids, campana) {
+    const set = new Set(ids);
+    return (datos.anuncios || []).filter((f) => set.has(f[0]) && f[2] >= a && f[2] <= b && (!campana || f[1] === campana));
+  }
+
+  function campanas() {
+    const cuentas = cuentasElegidas().filter((c) => c.red === 'meta_ads');
+    if (!cuentas.length) return sinConexion('Este cliente no tiene una cuenta publicitaria de Meta conectada', 'Conectar Meta Ads');
+    const ids = cuentas.map((c) => c.id);
+    const r = rangoActual();
+    const c = rangoComparacion(r);
+    const A = est.ads || (est.ads = leerLocal('ads', { metrica: 'inversion', agrupar: 'dia', tipo: 'barras', desglose: 'nada' }));
+    const tot = sumarAnuncios(filasAnuncios(r, ids).map((f) => f[3]));
+    const totB = c ? sumarAnuncios(filasAnuncios(c, ids).map((f) => f[3])) : {};
+    const info = Object.fromEntries((datos.campanas || []).map((x) => [x.id, x]));
+    const kpis = ['inversion', 'resultados', 'costo_resultado', 'clics_enlace', 'ctr', 'cpc', 'impresiones', 'cpm', 'mensajes', 'leads'];
+    const porCampana = new Map();
+    for (const f of filasAnuncios(r, ids)) {
+      if (!porCampana.has(f[1])) porCampana.set(f[1], []);
+      porCampana.get(f[1]).push(f[3]);
+    }
+    const filas = [...porCampana.entries()].map(([id, lista]) => {
+      const t = sumarAnuncios(lista);
+      const tipo = lista.find((m) => m.tipo_resultado)?.tipo_resultado;
+      const i = info[id] || {};
+      return [
+        { v: i.nombre || id, t: i.nombre || id },
+        { v: i.estado, t: ESTADO[i.estado] || i.estado || '—' },
+        { v: i.objetivo, t: OBJETIVO[i.objetivo] || i.objetivo || '—' },
+        { v: t.inversion, t: fmt(t.inversion, 'mon') },
+        { v: t.resultados, html: `${fmt(t.resultados)} <small>${esc(NOMBRE_RESULTADO[tipo] || '')}</small>` },
+        { v: t.costo_resultado, t: fmt(t.costo_resultado, 'mon') },
+        { v: t.impresiones, t: fmt(t.impresiones) },
+        { v: t.clics_enlace, t: fmt(t.clics_enlace) },
+        { v: t.ctr, t: fmt(t.ctr, 'pct') },
+        { v: t.cpc, t: fmt(t.cpc, 'mon') },
+        { v: t.cpm, t: fmt(t.cpm, 'mon') },
+        { v: t.mensajes, t: fmt(t.mensajes ?? null) },
+        { v: t.leads, t: fmt(t.leads ?? null) },
+      ];
+    });
+    $('#vista').innerHTML = `
+<section class="kpis">${kpis.map((k) => {
+      const ch = cambio(tot[k] ?? null, totB[k] ?? null);
+      const malo = ['costo_resultado', 'cpc', 'cpm'].includes(k); // en costos, bajar es bueno
+      return `<button type="button" class="kpi${A.metrica === k ? ' activo' : ''}" data-ads-kpi="${k}" title="${esc(MA[k].d || 'Ver su evolución')}">
+  <span class="kpi-nombre">${esc(MA[k].n)}</span><strong>${fmt(tot[k] ?? null, MA[k].f, true)}</strong>
+  ${ch === null ? '<span class="kpi-cambio">—</span>' : `<span class="kpi-cambio ${(ch >= 0) !== malo ? 'sube' : 'baja'}">${ch >= 0 ? '▲' : '▼'} ${nf1.format(Math.abs(ch))} %</span>`}</button>`;
+    }).join('')}</section>
+<section class="tarjeta-est"><div class="tarjeta-cabeza"><h2>Evolución de las campañas</h2>
+  <div class="controles">
+    <label>Métrica<select data-ads="metrica">${opciones(MA, A.metrica)}</select></label>
+    <label>Desglosar por<select data-ads="desglose">${opciones({ nada: 'Total', campana: 'Campaña' }, A.desglose)}</select></label>
+    <label>Agrupar<select data-ads="agrupar">${opciones({ dia: 'Por día', semana: 'Por semana', mes: 'Por mes' }, A.agrupar)}</select></label>
+    <label>Ver como<select data-ads="tipo">${opciones({ barras: 'Columnas', linea: 'Línea', area: 'Área', apiladas: 'Apiladas', tabla: 'Tabla' }, A.tipo)}</select></label>
+    <button type="button" class="boton terciario" data-csv="g-ads">Descargar CSV</button></div></div>
+  <div id="g-ads"></div></section>
+<div class="rejilla-2">
+  <section class="tarjeta-est"><div class="tarjeta-cabeza"><h3>Inversión por campaña</h3></div><div id="g-ads-inv"></div></section>
+  <section class="tarjeta-est"><div class="tarjeta-cabeza"><h3>Costo por resultado por campaña</h3></div><div id="g-ads-cpr"></div></section>
+</div>
+<section class="tarjeta-est"><div class="tarjeta-cabeza"><h2>Campañas</h2><div class="controles"><button type="button" class="boton terciario" data-csv-tabla="t-campanas">Descargar CSV</button></div></div>
+${filas.length ? tablaOrdenable('t-campanas', [{ n: 'Campaña' }, { n: 'Estado' }, { n: 'Objetivo' }, { n: 'Inversión', num: 1 }, { n: 'Resultados', num: 1, d: MA.resultados.d }, { n: 'Costo por resultado', num: 1 }, { n: 'Impresiones', num: 1 }, { n: 'Clics en el enlace', num: 1 }, { n: 'CTR', num: 1 }, { n: 'CPC', num: 1 }, { n: 'CPM', num: 1 }, { n: 'Conversaciones', num: 1 }, { n: 'Clientes potenciales', num: 1 }], filas) : '<p class="vacio">No hubo campañas con gasto en este periodo.</p>'}
+<p class="nota">Datos de Meta Ads por día. Se actualizan cada 6 horas; Meta puede ajustar las cifras de los últimos 3 días.</p></section>`;
+    graficaAnuncios();
+    const top = filas.filter((f) => f[3].v > 0).sort((a, b) => b[3].v - a[3].v).slice(0, 10);
+    dibujar($('#g-ads-inv'), { tipo: 'barrasH', etiquetas: top.map((f) => f[0].t), series: [{ nombre: 'Inversión', color: PALETA[3], valores: top.map((f) => f[3].v) }], f: 'mon', vacio: top.length ? '' : 'Sin inversión en el periodo.' });
+    const cpr = filas.filter((f) => f[5].v).sort((a, b) => a[5].v - b[5].v).slice(0, 10);
+    dibujar($('#g-ads-cpr'), { tipo: 'barrasH', etiquetas: cpr.map((f) => f[0].t), series: [{ nombre: 'Costo por resultado', color: PALETA[0], valores: cpr.map((f) => f[5].v) }], f: 'mon', notas: cpr.map((f) => `${f[4].v} resultado(s)`), vacio: cpr.length ? '' : 'Sin resultados en el periodo.' });
+  }
+
+  function graficaAnuncios() {
+    const A = est.ads;
+    const ids = cuentasElegidas().filter((c) => c.red === 'meta_ads').map((c) => c.id);
+    const r = rangoActual();
+    const clave = (f) => (A.agrupar === 'semana' ? lunes(f) : A.agrupar === 'mes' ? f.slice(0, 7) : f);
+    const claves = [...new Set(dias(...r).map(clave))];
+    const etiquetas = claves.map((g) => (A.agrupar === 'semana' ? `Sem. ${fechaCorta(g)}` : A.agrupar === 'mes' ? `${MESES[Number(g.slice(5)) - 1]} ${g.slice(2, 4)}` : fechaCorta(g)));
+    const serieDe = (campana) => {
+      const g = new Map(claves.map((k) => [k, []]));
+      for (const f of filasAnuncios(r, ids, campana)) g.get(clave(f[2]))?.push(f[3]);
+      return claves.map((k) => (g.get(k).length ? sumarAnuncios(g.get(k))[A.metrica] ?? null : null));
+    };
+    let series;
+    if (A.desglose === 'campana') {
+      const inv = new Map();
+      for (const f of filasAnuncios(r, ids)) inv.set(f[1], (inv.get(f[1]) || 0) + (f[3].inversion || 0));
+      const info = Object.fromEntries((datos.campanas || []).map((x) => [x.id, x.nombre]));
+      series = [...inv.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7).map(([id], i) => ({ nombre: info[id] || id, color: PALETA[i], valores: serieDe(id) }));
+    } else series = [{ nombre: MA[A.metrica].n, color: PALETA[3], valores: serieDe() }];
+    const tipo = A.tipo === 'apiladas' && series.length < 2 ? 'barras' : A.tipo;
+    pintarTarjeta('g-ads', { tipo: tipo === 'tabla' ? 'barras' : tipo, etiquetas, series, f: MA[A.metrica].f, vacio: series.every((x) => x.valores.every((v) => v === null)) ? 'Sin datos de campañas en este periodo.' : '' }, { primera: 'Fecha', vista: tipo === 'tabla' ? 'tabla' : 'grafica' });
+  }
+
+  // ---------- Pestaña: Sitio web (GA4) ----------
+  const MW = {
+    sesiones: { n: 'Sesiones' }, usuarios: { n: 'Usuarios (suma por día)', d: 'GA4 cuenta usuarios distintos por día; sumar días puede repetir personas.' }, usuarios_nuevos: { n: 'Usuarios nuevos' },
+    vistas_pagina: { n: 'Vistas de página' }, tasa_interaccion: { n: 'Tasa de interacción', f: 'pct', d: 'Sesiones con interacción ÷ sesiones' },
+    duracion_promedio: { n: 'Duración promedio', f: 'seg' }, eventos_clave: { n: 'Eventos clave', d: 'Las conversiones que marcaste en GA4 (formularios, clics a WhatsApp, compras…)' },
+    sociales: { n: 'Sesiones desde redes sociales', d: 'Canales «Organic Social» y «Paid Social» de GA4' },
+  };
+  const CANAL = { 'Organic Social': 'Redes sociales (orgánico)', 'Paid Social': 'Redes sociales (pagado)', 'Organic Search': 'Búsqueda orgánica', 'Paid Search': 'Búsqueda pagada', Direct: 'Directo', Referral: 'Otros sitios', Email: 'Correo', Unassigned: 'Sin asignar', Display: 'Display', 'Organic Video': 'Video orgánico', 'Paid Video': 'Video pagado', 'Cross-network': 'Varias redes (Google Ads)', 'Organic Shopping': 'Shopping orgánico', 'Paid Other': 'Otros pagados' };
+  const esSocial = (canal) => canal === 'Organic Social' || canal === 'Paid Social';
+
+  function totalesWeb(rango, ids) {
+    const set = new Set(ids);
+    const t = {};
+    let dur = 0;
+    for (const [c, f, k, v] of datos.diario) {
+      if (!set.has(c) || f < rango[0] || f > rango[1]) continue;
+      if (k === 'duracion_promedio') continue;
+      t[k] = (t[k] || 0) + v;
+    }
+    for (const [c, f, k, v] of datos.diario) {
+      if (set.has(c) && f >= rango[0] && f <= rango[1] && k === 'duracion_promedio') {
+        const ses = datos.diario.find((x) => x[0] === c && x[1] === f && x[2] === 'sesiones')?.[3] || 0;
+        dur += v * ses;
+      }
+    }
+    t.tasa_interaccion = t.sesiones ? ((t.sesiones_comprometidas || 0) / t.sesiones) * 100 : null;
+    t.duracion_promedio = t.sesiones ? dur / t.sesiones : null;
+    t.sociales = (datos.web || []).filter((w) => set.has(w[0]) && w[1] >= rango[0] && w[1] <= rango[1] && esSocial(w[2])).reduce((a, w) => a + w[4], 0);
+    return t;
+  }
+
+  function web() {
+    const cuentas = cuentasElegidas().filter((c) => c.red === 'ga4');
+    if (!cuentas.length) return sinConexion('Este cliente no tiene Google Analytics 4 conectado', 'Conectar Google Analytics 4');
+    const ids = cuentas.map((c) => c.id);
+    const r = rangoActual();
+    const c = rangoComparacion(r);
+    const W = est.webv || (est.webv = leerLocal('web', { metrica: 'sesiones', agrupar: 'dia', tipo: 'area', ver: 'canal' }));
+    const t = totalesWeb(r, ids);
+    const tB = c ? totalesWeb(c, ids) : {};
+    const set = new Set(ids);
+    const filasWeb = (datos.web || []).filter((w) => set.has(w[0]) && w[1] >= r[0] && w[1] <= r[1]);
+    const agrupa = (fn) => {
+      const m = new Map();
+      for (const w of filasWeb) {
+        const k = fn(w);
+        const x = m.get(k) || { s: 0, u: 0, e: 0, canal: w[2] };
+        x.s += w[4]; x.u += w[5]; x.e += w[6];
+        m.set(k, x);
+      }
+      return [...m.entries()].sort((a, b) => b[1].s - a[1].s);
+    };
+    const canales = agrupa((w) => w[2]);
+    const fuentes = agrupa((w) => `${w[3]}|${w[2]}`);
+    const sociales = agrupa((w) => (esSocial(w[2]) ? w[3] : null)).filter(([k]) => k !== null);
+    $('#vista').innerHTML = `
+<section class="kpis">${Object.keys(MW).map((k) => {
+      const ch = cambio(t[k] ?? null, tB[k] ?? null);
+      return `<button type="button" class="kpi${W.metrica === k ? ' activo' : ''}" data-web-kpi="${k}" title="${esc(MW[k].d || 'Ver su evolución')}">
+  <span class="kpi-nombre">${esc(MW[k].n)}</span><strong>${fmt(t[k] ?? null, MW[k].f, true)}</strong>
+  ${ch === null ? '<span class="kpi-cambio">—</span>' : `<span class="kpi-cambio ${ch >= 0 ? 'sube' : 'baja'}">${ch >= 0 ? '▲' : '▼'} ${nf1.format(Math.abs(ch))} %</span>`}</button>`;
+    }).join('')}</section>
+<section class="tarjeta-est"><div class="tarjeta-cabeza"><h2>Evolución del sitio</h2>
+  <div class="controles">
+    <label>Métrica<select data-web="metrica">${opciones(Object.fromEntries(Object.entries(MW).filter(([k]) => !['tasa_interaccion', 'duracion_promedio'].includes(k))), W.metrica)}</select></label>
+    <label>Agrupar<select data-web="agrupar">${opciones({ dia: 'Por día', semana: 'Por semana', mes: 'Por mes' }, W.agrupar)}</select></label>
+    <label>Ver como<select data-web="tipo">${opciones({ area: 'Área', linea: 'Línea', barras: 'Columnas', tabla: 'Tabla' }, W.tipo)}</select></label>
+    <button type="button" class="boton terciario" data-csv="g-web">Descargar CSV</button></div></div>
+  <div id="g-web"></div></section>
+<div class="rejilla-2">
+  <section class="tarjeta-est"><div class="tarjeta-cabeza"><h3>¿De dónde llegan? (canales)</h3></div><div id="g-canales"></div></section>
+  <section class="tarjeta-est"><div class="tarjeta-cabeza"><h3>Visitas desde cada red social</h3></div><div id="g-sociales"></div></section>
+</div>
+<section class="tarjeta-est"><div class="tarjeta-cabeza"><h2>Fuentes de tráfico</h2><div class="controles"><button type="button" class="boton terciario" data-csv-tabla="t-fuentes">Descargar CSV</button></div></div>
+${fuentes.length ? tablaOrdenable('t-fuentes', [{ n: 'Fuente' }, { n: 'Canal' }, { n: 'Sesiones', num: 1 }, { n: 'Usuarios (suma por día)', num: 1 }, { n: 'Eventos clave', num: 1 }, { n: 'Eventos por sesión', num: 1 }],
+      fuentes.slice(0, 200).map(([k, x]) => [{ v: k.split('|')[0], html: `${esc(k.split('|')[0])}${esSocial(x.canal) ? ' <em class="sello">Red social</em>' : ''}` }, { v: x.canal, t: CANAL[x.canal] || x.canal }, { v: x.s, t: fmt(x.s) }, { v: x.u, t: fmt(x.u) }, { v: x.e, t: fmt(x.e) }, { v: x.s ? x.e / x.s : null, t: x.s ? (x.e / x.s).toFixed(2) : '—' }])) : '<p class="vacio">Sin visitas en este periodo.</p>'}
+</section>`;
+    graficaWeb();
+    dibujar($('#g-canales'), { tipo: 'barrasH', etiquetas: canales.slice(0, 8).map(([k]) => CANAL[k] || k), series: [{ nombre: 'Sesiones', color: PALETA[4], colores: canales.slice(0, 8).map(([k]) => (esSocial(k) ? PALETA[5] : PALETA[4])), valores: canales.slice(0, 8).map(([, x]) => x.s) }], notas: canales.slice(0, 8).map(([, x]) => `${fmt(x.e)} eventos clave`), vacio: canales.length ? '' : 'Sin datos.' });
+    dibujar($('#g-sociales'), { tipo: 'barrasH', etiquetas: sociales.slice(0, 8).map(([k]) => k), series: [{ nombre: 'Sesiones', color: PALETA[5], valores: sociales.slice(0, 8).map(([, x]) => x.s) }], notas: sociales.slice(0, 8).map(([, x]) => `${fmt(x.e)} eventos clave`), vacio: sociales.length ? '' : 'Ninguna visita llegó desde redes sociales en este periodo.' });
+  }
+
+  function graficaWeb() {
+    const W = est.webv;
+    const ids = cuentasElegidas().filter((c) => c.red === 'ga4').map((c) => c.id);
+    const r = rangoActual();
+    const c = rangoComparacion(r);
+    const serieW = (rango) => {
+      if (W.metrica === 'sociales') {
+        const res = Object.fromEntries(dias(...rango).map((f) => [f, null]));
+        const set = new Set(ids);
+        for (const w of datos.web || []) if (set.has(w[0]) && w[1] in res && esSocial(w[2])) res[w[1]] = (res[w[1]] || 0) + w[4];
+        return res;
+      }
+      return serieCuenta(W.metrica, rango, ids);
+    };
+    const base = agrupar(serieW(r), W.agrupar, `d:${W.metrica}`);
+    const series = [{ nombre: `${MW[W.metrica].n} (actual)`, color: PALETA[4], valores: base.valores }];
+    if (c && est.evo.comp) {
+      const b = agrupar(serieW(c), W.agrupar, `d:${W.metrica}`);
+      series.push({ nombre: `${MW[W.metrica].n} (comparación)`, color: GRIS, punteada: true, valores: base.valores.map((_, i) => b.valores[i] ?? null) });
+    }
+    pintarTarjeta('g-web', { tipo: W.tipo === 'tabla' ? 'linea' : W.tipo, etiquetas: base.etiquetas, etiquetasLargas: W.agrupar === 'dia' ? base.claves.map(fechaLarga) : undefined, series, f: MW[W.metrica].f, vacio: series[0].valores.every((v) => v === null) ? 'Sin datos en este periodo.' : '' }, { primera: 'Fecha', vista: W.tipo === 'tabla' ? 'tabla' : 'grafica' });
+  }
+
   // ---------- Pintar según la pestaña ----------
   function pintar() {
     if (!datos) return;
     if (!datos.cuentas.length) return sinCuentas();
+    const grupos = gruposClientes();
+    if (!grupos.some((g) => g.id === est.cliente)) {
+      if (grupos.length === 1) est.cliente = grupos[0].id;
+      else return selectorClientes(grupos);
+    }
+    const ads = cuentasVisibles().find((c) => c.red === 'meta_ads');
+    try { moneda = new Intl.NumberFormat('es-MX', { style: 'currency', currency: (ads?.usuario || 'MXN').toUpperCase() }); } catch {}
     marco();
-    ({ resumen, publicaciones, audiencia, horarios, explorar }[est.pestana] || resumen)();
+    ({ resumen, publicaciones, audiencia, horarios, explorar, campanas, web }[est.pestana] || resumen)();
     $$('img[data-sin-foto]').forEach((i) => i.addEventListener('error', () => i.replaceWith(Object.assign(document.createElement('span'), { className: `${i.className} sin-mini` }))));
     escribirUrl();
   }
   function repintarVista() {
-    ({ resumen, publicaciones, audiencia, horarios, explorar }[est.pestana] || resumen)();
+    ({ resumen, publicaciones, audiencia, horarios, explorar, campanas, web }[est.pestana] || resumen)();
     $$('#vista img[data-sin-foto]').forEach((i) => i.addEventListener('error', () => i.replaceWith(Object.assign(document.createElement('span'), { className: `${i.className} sin-mini` }))));
   }
 
@@ -1047,6 +1321,8 @@ ${datos.aviso ? `<p class="aviso">${esc(datos.aviso)}</p>` : ''}
     if (t.hasAttribute('data-hor')) { est.hor.metrica = t.value; guardarLocal('hor', est.hor); return repintarVista(); }
     if (t.dataset.x) { est.exp[t.dataset.x] = t.value; guardarLocal('exp', est.exp); if (t.dataset.x === 'vista') return repintarVista(); return graficaExplorar(); }
     if (t.hasAttribute('data-evol')) return graficaEvol();
+    if (t.dataset.ads) { est.ads[t.dataset.ads] = t.value; guardarLocal('ads', est.ads); return graficaAnuncios(); }
+    if (t.dataset.web) { est.webv[t.dataset.web] = t.value; guardarLocal('web', est.webv); return graficaWeb(); }
   });
   let buscarTemp;
   raiz.addEventListener('input', (e) => {
@@ -1063,9 +1339,20 @@ ${datos.aviso ? `<p class="aviso">${esc(datos.aviso)}</p>` : ''}
     }, 250);
   });
   raiz.addEventListener('click', async (e) => {
-    const t = e.target.closest('button, [data-abrir], th[data-orden]');
+    const t = e.target.closest('button, [data-abrir], th[data-orden], th[data-tabla]');
     if (!t) return;
     if (t.dataset.pestana) { est.pestana = t.dataset.pestana; return pintar(); }
+    if (t.dataset.cliente) { est.cliente = t.dataset.cliente; est.cuentas = null; return pintar(); }
+    if (t.dataset.adsKpi) { est.ads.metrica = t.dataset.adsKpi; guardarLocal('ads', est.ads); $$('.kpi').forEach((k) => k.classList.toggle('activo', k === t)); $('[data-ads="metrica"]').value = t.dataset.adsKpi; return graficaAnuncios(); }
+    if (t.dataset.webKpi && t.dataset.webKpi !== 'tasa_interaccion' && t.dataset.webKpi !== 'duracion_promedio') { est.webv.metrica = t.dataset.webKpi; guardarLocal('web', est.webv); $$('.kpi').forEach((k) => k.classList.toggle('activo', k === t)); $('[data-web="metrica"]').value = t.dataset.webKpi; return graficaWeb(); }
+    if (t.dataset.tabla) {
+      raiz._orden ||= {};
+      const o = raiz._orden[t.dataset.tabla] || {};
+      const col = Number(t.dataset.col);
+      raiz._orden[t.dataset.tabla] = { col, dir: o.col === col ? -(o.dir || -1) : -1 };
+      return repintarVista();
+    }
+    if (t.dataset.accion === 'elegir-cliente') { est.cliente = ''; return selectorClientes(gruposClientes()); }
     if (t.dataset.kpi) { est.evo.metrica = t.dataset.kpi; guardarLocal('evo', est.evo); $$('.kpi').forEach((k) => k.classList.toggle('activo', k === t)); $('[data-evo="metrica"]').value = t.dataset.kpi; return graficaEvolucion(); }
     if (t.dataset.evoTipo) {
       if (t.dataset.evoTipo === 'tabla') est.evo.vista = 'tabla';

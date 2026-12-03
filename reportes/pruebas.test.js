@@ -726,3 +726,49 @@ test('sincroniza TikTok y guarda el nuevo permiso de refresco', async () => {
     delete process.env.TIKTOK_BASE;
   }
 });
+
+test('Meta Ads: resultados según el objetivo de la campaña', () => {
+  const api = require('./redes-api');
+  const m = api.metricasAnuncio({ objective: 'OUTCOME_ENGAGEMENT', spend: '120.5', impressions: '5000', reach: '3000', clicks: '90',
+    actions: [{ action_type: 'link_click', value: '60' }, { action_type: 'onsite_conversion.messaging_conversation_started_7d', value: '12' }] });
+  assert.equal(m.inversion, 120.5);
+  assert.equal(m.clics_enlace, 60);
+  assert.equal(m.mensajes, 12);
+  assert.equal(m.resultados, 12, 'en interacción con mensajes, el resultado son las conversaciones');
+  assert.equal(api.metricasAnuncio({ objective: 'OUTCOME_TRAFFIC', actions: [{ action_type: 'link_click', value: '7' }] }).resultados, 7);
+});
+
+test('GA4: guarda totales por día y de dónde llegan las visitas', async () => {
+  const srv = http.createServer((req, res) => {
+    const json = (o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+    if (req.url.startsWith('/token')) return json({ access_token: 'a' });
+    let cuerpo = '';
+    req.on('data', (c) => (cuerpo += c));
+    req.on('end', () => {
+      const b = JSON.parse(cuerpo || '{}');
+      if (b.dimensions?.length === 1) return json({ metricHeaders: [{ name: 'sessions' }, { name: 'keyEvents' }], rows: [{ dimensionValues: [{ value: '20261201' }], metricValues: [{ value: '40' }, { value: '3' }] }] });
+      json({ rows: [{ dimensionValues: [{ value: '20261201' }, { value: 'Organic Social' }, { value: 'instagram' }], metricValues: [{ value: '15' }, { value: '12' }, { value: '2' }] }] });
+    });
+  });
+  await new Promise((ok) => srv.listen(0, ok));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  Object.assign(process.env, { GA_DATA_BASE: base, GOOGLE_TOKEN_URL: `${base}/token` });
+  delete require.cache[require.resolve('./redes-api')];
+  const api = require('./redes-api');
+  const bd = require('./redes-bd').abrir(':memory:', 'k');
+  try {
+    const id = bd.guardarCuenta({ red: 'ga4', externo: '123', nombre: 'sitio', token: 't', refresco: 'r' });
+    assert.equal(await api.sincronizar(bd, id), 1);
+    assert.equal(bd.cuenta(id).error, null);
+    const d = bd.diario([id], '2026-12-01', '2026-12-01');
+    assert.deepEqual(d.map((x) => [x.metrica, x.valor]).sort(), [['eventos_clave', 3], ['sesiones', 40]]);
+    const [f] = bd.fuentes([id], '2026-12-01', '2026-12-01');
+    assert.equal(f.canal, 'Organic Social');
+    assert.equal(f.sesiones, 15);
+  } finally {
+    srv.close();
+    delete process.env.GA_DATA_BASE;
+    delete process.env.GOOGLE_TOKEN_URL;
+    delete require.cache[require.resolve('./redes-api')];
+  }
+});

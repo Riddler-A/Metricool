@@ -160,3 +160,14 @@ td .sello { margin-left: 0; }
   .filtros { position: static; }
   .kpi strong { font-size: 22px; }
 }
+
+/* Elegir cliente */
+.clientes-est { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; margin: 18px 0; }
+.cliente-est { display: grid; gap: 10px; text-align: left; padding: 18px 20px; background: #fff; border: 1px solid var(--borde); border-radius: var(--radio); cursor: pointer; font: inherit; color: var(--negro); border-left: 4px solid var(--terracota); transition: box-shadow .15s, transform .15s; }
+.cliente-est:hover { box-shadow: 0 8px 20px rgba(0,0,0,.07); transform: translateY(-2px); }
+.cliente-est strong { font: 700 20px 'Fraunces', Georgia, serif; }
+.cliente-redes { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-red { display: inline-flex; align-items: center; font-size: 12px; padding: 3px 9px; border-radius: 20px; background: var(--hueso); border: 1px solid var(--borde); }
+.est-cliente { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--gris-nota); }
+.punto-red.meta_ads { background: #9B5BC8; }
+.punto-red.ga4 { background: #C9861A; }

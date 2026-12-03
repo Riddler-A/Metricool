@@ -46,6 +46,12 @@ function abrir(carpeta, llave) {
     CREATE INDEX IF NOT EXISTS pubs_fecha ON publicaciones (cuenta, fecha);
     CREATE TABLE IF NOT EXISTS evolucion (cuenta TEXT NOT NULL, id TEXT NOT NULL, dia TEXT NOT NULL, metricas TEXT NOT NULL,
       PRIMARY KEY (cuenta, id, dia));
+    CREATE TABLE IF NOT EXISTS campanas (cuenta TEXT NOT NULL, id TEXT NOT NULL, nombre TEXT, objetivo TEXT, estado TEXT,
+      presupuesto REAL, inicio TEXT, fin TEXT, PRIMARY KEY (cuenta, id));
+    CREATE TABLE IF NOT EXISTS campanas_dia (cuenta TEXT NOT NULL, campana TEXT NOT NULL, fecha TEXT NOT NULL, metricas TEXT NOT NULL,
+      PRIMARY KEY (cuenta, campana, fecha));
+    CREATE TABLE IF NOT EXISTS fuentes_web (cuenta TEXT NOT NULL, fecha TEXT NOT NULL, canal TEXT NOT NULL, fuente TEXT NOT NULL,
+      sesiones REAL, usuarios REAL, eventos REAL, PRIMARY KEY (cuenta, fecha, canal, fuente));
     CREATE TABLE IF NOT EXISTS diario (cuenta TEXT NOT NULL, fecha TEXT NOT NULL, metrica TEXT NOT NULL, valor REAL,
       PRIMARY KEY (cuenta, fecha, metrica));
   `);
@@ -81,7 +87,7 @@ function abrir(carpeta, llave) {
     },
     // Borra también publicaciones y métricas.
     borrarTodo(id) {
-      for (const t of ['publicaciones', 'evolucion', 'diario']) q(`DELETE FROM ${t} WHERE cuenta = ?`).run(String(id));
+      for (const t of ['publicaciones', 'evolucion', 'diario', 'campanas', 'campanas_dia', 'fuentes_web']) q(`DELETE FROM ${t} WHERE cuenta = ?`).run(String(id));
       q('DELETE FROM cuentas WHERE id = ?').run(String(id));
     },
     marcarSincronizada: (id, error = null) => q('UPDATE cuentas SET sincronizado = ?, error = ? WHERE id = ?').run(ahora(), error ? String(error).slice(0, 300) : null, String(id)),
@@ -114,6 +120,28 @@ function abrir(carpeta, llave) {
       const marcas = cuentas.map(() => '?').join(',');
       return q(`SELECT cuenta, fecha, metrica, valor FROM diario WHERE cuenta IN (${marcas}) AND fecha >= ? AND fecha <= ? ORDER BY fecha`).all(...cuentas, desde, hasta);
     },
+    // ----- Campañas de anuncios (Meta Ads) -----
+    guardarCampana(cuenta, c) {
+      q('INSERT OR REPLACE INTO campanas VALUES (?,?,?,?,?,?,?,?)').run(cuenta, String(c.id), c.nombre || '', c.objetivo || '', c.estado || '', c.presupuesto ?? null, c.inicio || null, c.fin || null);
+    },
+    guardarCampanaDia: (cuenta, campana, fecha, m) => q('INSERT OR REPLACE INTO campanas_dia VALUES (?,?,?,?)').run(cuenta, String(campana), fecha, JSON.stringify(m)),
+    campanas(cuentas) {
+      if (!cuentas.length) return [];
+      return q(`SELECT * FROM campanas WHERE cuenta IN (${cuentas.map(() => '?').join(',')})`).all(...cuentas);
+    },
+    campanasDia(cuentas, desde, hasta) {
+      if (!cuentas.length) return [];
+      return q(`SELECT * FROM campanas_dia WHERE cuenta IN (${cuentas.map(() => '?').join(',')}) AND fecha >= ? AND fecha <= ? ORDER BY fecha`)
+        .all(...cuentas, desde, hasta).map((f) => ({ ...f, metricas: JSON.parse(f.metricas) }));
+    },
+    // ----- Sitio web (GA4): de dónde llegan las visitas -----
+    guardarFuente: (cuenta, f) => q('INSERT OR REPLACE INTO fuentes_web VALUES (?,?,?,?,?,?,?)').run(cuenta, f.fecha, f.canal || '(sin dato)', f.fuente || '(sin dato)', f.sesiones || 0, f.usuarios || 0, f.eventos || 0),
+    fuentes(cuentas, desde, hasta) {
+      if (!cuentas.length) return [];
+      return q(`SELECT * FROM fuentes_web WHERE cuenta IN (${cuentas.map(() => '?').join(',')}) AND fecha >= ? AND fecha <= ?`).all(...cuentas, desde, hasta);
+    },
+    // Moneda u otros datos de la cuenta que no son secretos.
+    guardarExtra: (id, extra) => q('UPDATE cuentas SET usuario = ? WHERE id = ?').run(String(extra || ''), String(id)),
     // Copia consistente para el respaldo.
     respaldar: (destino) => db.exec(`VACUUM INTO '${String(destino).replace(/'/g, "''")}'`),
     cerrar: () => db.close(),
