@@ -33,6 +33,7 @@
 .punto-red.facebook { background: #2470C2; }
 .punto-red.instagram { background: #D0487F; }
 .punto-red.youtube { background: #A85C32; }
+.punto-red.tiktok { background: #2E9A6E; }
 
 /* Pestañas */
 .pestanas-est { display: flex; gap: 4px; border-bottom: 1px solid var(--borde); margin: 4px 0 18px; overflow-x: auto; }

@@ -282,7 +282,8 @@ Los datos **no** salen de Postiz: cada cuenta se conecta directo con su red en
 desde el celular, Meta Business Suite u otra herramienta. Se cruzan con Postiz para marcar
 qué salió de ahí y con qué pilar (etiqueta).
 
-- **Redes:** Facebook (páginas), Instagram profesional (vía su página) y YouTube.
+- **Redes:** Facebook (páginas), Instagram profesional (vía su página), YouTube y TikTok
+  (TikTok entrega vistas, me gusta, comentarios, compartidos y seguidores; no alcance ni guardados).
 - **Se actualiza** cada 6 horas (botón «Actualizar» para forzarlo). La primera vez trae 6 meses;
   después refresca los últimos 45 días. Cada actualización guarda una foto de las métricas de
   cada publicación para ver cómo crecen.
@@ -300,6 +301,9 @@ qué salió de ahí y con qué pilar (etiqueta).
   - Google Cloud → Credenciales → cliente OAuth → URI de redireccionamiento autorizados:
     `https://redes.alexisconsultor.com/reportes/conexiones/google/vuelta`
     y activar **YouTube Analytics API** en Biblioteca de APIs.
+  - TikTok for Developers → la app → Login Kit → Redirect URI:
+    `https://redes.alexisconsultor.com/reportes/conexiones/tiktok/vuelta`, con los permisos
+    `user.info.basic`, `user.info.profile`, `user.info.stats` y `video.list` (producto Display API).
 
 El menú de Postiz también cambia: «Reportes» ahora se llama **Prisma** (abre el espacio con
 menú lateral: Estadísticas, Publicaciones, Reportes PDF, Embudos, Clientes, Enlaces, Registro,

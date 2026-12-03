@@ -240,6 +240,7 @@ input[type=number], input[type=tel], input[type=email] { width: 100%; padding: 1
 .tarjeta-red:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(0,0,0,.07); }
 .tarjeta-red.facebook { border-left-color: #1877F2; }
 .tarjeta-red.youtube { border-left-color: #E1251B; }
+.tarjeta-red.tiktok { border-left-color: #111; }
 .tarjeta-red strong { font-family: 'Fraunces', serif; font-size: 18px; }
 .tarjeta-red span { color: var(--gris-texto); font-size: 13px; }
 .tabla-desliza { overflow-x: auto; }

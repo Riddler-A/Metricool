@@ -220,6 +220,8 @@ services:
       FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
       YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
       YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      TIKTOK_CLIENT_ID: ${TIKTOK_CLIENT_ID:-}
+      TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
       # Cifra los permisos de cada red guardados en la base. Si no se define, usa JWT_SECRET.
       LLAVE_CONEXIONES: ${LLAVE_CONEXIONES:-${JWT_SECRET}}
     volumes:

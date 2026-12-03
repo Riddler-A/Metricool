@@ -73,6 +73,7 @@ function abrir(carpeta, llave) {
         .run(id, red, String(externo), nombre || '', usuario || '', foto || '', cliente || null, c.cifrar(token), c.cifrar(refresco), padre || null, autor || '', ahora());
       return id;
     },
+    cambiarRefresco: (id, refresco) => q('UPDATE cuentas SET refresco = ? WHERE id = ?').run(c.cifrar(refresco), String(id)),
     asignarCliente: (id, cliente) => q('UPDATE cuentas SET cliente = ? WHERE id = ?').run(cliente || null, String(id)),
     // Desconectar borra los permisos de inmediato (lo que promete el aviso de privacidad).
     desconectar(id) {

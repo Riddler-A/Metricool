@@ -697,3 +697,32 @@ test('marca qué publicaciones salieron de Postiz y con qué pilar', () => {
   ]);
   assert.deepEqual(pubs.map((p) => [p.origen, p.pilar]), [['postiz', 'Educación'], ['postiz', ''], ['fuera', '']]);
 });
+
+test('sincroniza TikTok y guarda el nuevo permiso de refresco', async () => {
+  const ahoraSeg = Math.floor(Date.now() / 1000);
+  const tt = http.createServer((req, res) => {
+    const json = (o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+    if (req.url.startsWith('/oauth/token/')) return json({ access_token: 'acc', refresh_token: 'ref-nuevo', open_id: 'oid' });
+    if (req.url.startsWith('/video/list/')) return json({ data: { videos: [{ id: 'v1', video_description: 'Hola TikTok', create_time: ahoraSeg - 3600, share_url: 'https://tiktok.com/@x/video/v1', view_count: 1000, like_count: 50, comment_count: 5, share_count: 3 }], has_more: false }, error: { code: 'ok', message: '' } });
+    if (req.url.startsWith('/user/info/')) return json({ data: { user: { follower_count: 321 } }, error: { code: 'ok' } });
+    json({ error: { code: 'not_found', message: 'no' } });
+  });
+  await new Promise((ok) => tt.listen(0, ok));
+  process.env.TIKTOK_BASE = `http://127.0.0.1:${tt.address().port}`;
+  delete require.cache[require.resolve('./redes-api')];
+  const api = require('./redes-api');
+  const bd = require('./redes-bd').abrir(':memory:', 'k');
+  try {
+    const id = bd.guardarCuenta({ red: 'tiktok', externo: 'oid', nombre: 'TT', token: 'viejo', refresco: 'ref-viejo' });
+    assert.equal(await api.sincronizar(bd, id), 1);
+    assert.equal(bd.cuenta(id).error, null);
+    const [v] = bd.publicaciones([id], '2000-01-01', '2100-01-01');
+    assert.equal(v.metricas.vistas, 1000);
+    assert.equal(v.metricas.interacciones, 58);
+    assert.equal(bd.cuentaConToken(id).refresco, 'ref-nuevo', 'TikTok cambia el permiso de refresco en cada uso');
+    assert.equal(bd.diario([id], '2000-01-01', '2100-01-01')[0].valor, 321);
+  } finally {
+    tt.close();
+    delete process.env.TIKTOK_BASE;
+  }
+});

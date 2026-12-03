@@ -7,7 +7,8 @@ const api = require('./redes-api');
 const postiz = require('./postiz');
 
 const R = '/reportes';
-const RED = { facebook: 'Facebook', instagram: 'Instagram', youtube: 'YouTube' };
+const RED = { facebook: 'Facebook', instagram: 'Instagram', youtube: 'YouTube', tiktok: 'TikTok' };
+const NOMBRE_RED = { meta: 'Facebook e Instagram', google: 'YouTube', tiktok: 'TikTok' };
 const pendientes = new Map(); // estado de inicio de sesión y cuentas por elegir (10 min)
 
 function guardarPendiente(datos) {
@@ -56,6 +57,7 @@ ${faltan.length ? `<p class="aviso">Falta configurar en el servidor: ${faltan.ma
 <div class="conectar-redes">
   <a class="tarjeta-red facebook" href="${R}/conexiones/meta"><strong>Facebook e Instagram</strong><span>Páginas de Facebook y sus cuentas de Instagram profesionales</span></a>
   <a class="tarjeta-red youtube" href="${R}/conexiones/google"><strong>YouTube</strong><span>Canales de YouTube y sus estadísticas</span></a>
+  <a class="tarjeta-red tiktok" href="${R}/conexiones/tiktok"><strong>TikTok</strong><span>Cuentas de TikTok: videos, vistas y seguidores</span></a>
 </div>
 <section class="bloque"><h2>Cuentas conectadas</h2>
 ${cuentas.length ? `<div class="tabla-desliza"><table class="tabla-cuentas"><thead><tr><th>Cuenta</th><th>Cliente</th><th>Última actualización</th><th></th></tr></thead><tbody>${filas}</tbody></table></div>
@@ -123,32 +125,33 @@ async function atender(req, res, url, ruta, h) {
       !redes.cifradoListo && 'LLAVE_CONEXIONES',
       (!cfg.metaId || !cfg.metaSecreto) && 'FACEBOOK_APP_ID / FACEBOOK_APP_SECRET',
       (!cfg.googleId || !cfg.googleSecreto) && 'YOUTUBE_CLIENT_ID / YOUTUBE_CLIENT_SECRET',
+      (!cfg.tiktokId || !cfg.tiktokSecreto) && 'TIKTOK_CLIENT_ID / TIKTOK_CLIENT_SECRET',
     ].filter(Boolean);
     const cuentas = misCuentas().map((c) => ({ ...c, sincronizando: api.sincronizando(c.id) }));
     return ok(vistaConexiones({ cuentas, clientes, u, faltan, mensaje: url.searchParams.get('m'), error: url.searchParams.get('e') }));
   }
-  const inicio = /^\/conexiones\/(meta|google)$/.exec(ruta);
+  const inicio = /^\/conexiones\/(meta|google|tiktok)$/.exec(ruta);
   if (inicio && !post) {
     if (!redes.cifradoListo) return ir('/conexiones/', 'Falta LLAVE_CONEXIONES en el servidor.', 'e');
     try {
       const estado = guardarPendiente({ email: u.email, red: inicio[1] });
-      res.writeHead(302, { location: inicio[1] === 'meta' ? api.urlMeta(estado) : api.urlGoogle(estado), 'cache-control': 'no-store' });
+      res.writeHead(302, { location: { meta: api.urlMeta, google: api.urlGoogle, tiktok: api.urlTiktok }[inicio[1]](estado), 'cache-control': 'no-store' });
       res.end();
       return true;
     } catch (e) {
       return ir('/conexiones/', e.message, 'e');
     }
   }
-  const regreso = /^\/conexiones\/(meta|google)\/vuelta$/.exec(ruta);
+  const regreso = /^\/conexiones\/(meta|google|tiktok)\/vuelta$/.exec(ruta);
   if (regreso && !post) {
     const estado = tomarPendiente(url.searchParams.get('state'), u.email);
     pendientes.delete(String(url.searchParams.get('state')));
     if (!estado || estado.red !== regreso[1]) return ir('/conexiones/', 'La conexión tardó demasiado o no empezó aquí. Inténtalo de nuevo.', 'e');
     if (!url.searchParams.get('code')) return ir('/conexiones/', 'No se dio acceso. Si fue un error, inténtalo de nuevo.', 'e');
     try {
-      const lista = regreso[1] === 'meta' ? await api.cuentasMeta(url.searchParams.get('code')) : await api.cuentasGoogle(url.searchParams.get('code'));
+      const lista = await { meta: api.cuentasMeta, google: api.cuentasGoogle, tiktok: api.cuentasTiktok }[regreso[1]](url.searchParams.get('code'));
       const id = guardarPendiente({ email: u.email, lista });
-      return ok(vistaElegir({ id, lista, clientes, red: regreso[1] === 'meta' ? 'Facebook e Instagram' : 'YouTube' }));
+      return ok(vistaElegir({ id, lista, clientes, red: NOMBRE_RED[regreso[1]] }));
     } catch (e) {
       return ir('/conexiones/', `No se pudo conectar: ${e.message}`, 'e');
     }

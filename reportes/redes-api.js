@@ -13,11 +13,14 @@ const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN = process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
 const YT = process.env.YOUTUBE_BASE || 'https://www.googleapis.com/youtube/v3';
 const YTA = process.env.YOUTUBE_ANALYTICS_BASE || 'https://youtubeanalytics.googleapis.com/v2';
+const TT_AUTH = 'https://www.tiktok.com/v2/auth/authorize/';
+const TT = process.env.TIKTOK_BASE || 'https://open.tiktokapis.com/v2';
 
 const PERMISOS_META = [
   'pages_show_list', 'pages_read_engagement', 'pages_read_user_content', 'read_insights',
   'business_management', 'instagram_basic', 'instagram_manage_insights',
 ];
+const PERMISOS_TIKTOK = ['user.info.basic', 'user.info.profile', 'user.info.stats', 'video.list'];
 const PERMISOS_GOOGLE = ['https://www.googleapis.com/auth/youtube.readonly', 'https://www.googleapis.com/auth/yt-analytics.readonly'];
 
 const config = () => ({
@@ -26,6 +29,8 @@ const config = () => ({
   metaSecreto: process.env.FACEBOOK_APP_SECRET || '',
   googleId: process.env.YOUTUBE_CLIENT_ID || '',
   googleSecreto: process.env.YOUTUBE_CLIENT_SECRET || '',
+  tiktokId: process.env.TIKTOK_CLIENT_ID || '',
+  tiktokSecreto: process.env.TIKTOK_CLIENT_SECRET || '',
 });
 const vuelta = (red) => `${config().publica}/reportes/conexiones/${red}/vuelta`;
 const dia = (d) => new Date(d).toISOString().slice(0, 10);
@@ -91,6 +96,47 @@ async function cuentasMeta(codigo) {
     url = r.paging?.next;
   }
   return lista;
+}
+
+function urlTiktok(estado) {
+  const c = config();
+  if (!c.tiktokId || !c.tiktokSecreto) throw new Error('Faltan TIKTOK_CLIENT_ID y TIKTOK_CLIENT_SECRET en el servidor.');
+  const q = new URLSearchParams({ client_key: c.tiktokId, scope: PERMISOS_TIKTOK.join(','), response_type: 'code', redirect_uri: vuelta('tiktok'), state: estado });
+  return `${TT_AUTH}?${q}`;
+}
+
+// TikTok siempre manda { error: { code: 'ok' } }; solo es error si el código no es "ok".
+async function pedirTiktok(ruta, { token, metodo = 'GET', cuerpo, formulario } = {}) {
+  const r = await fetch(`${TT}${ruta}`, {
+    method: metodo,
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      'content-type': formulario ? 'application/x-www-form-urlencoded' : 'application/json',
+    },
+    body: formulario ? new URLSearchParams(formulario) : cuerpo ? JSON.stringify(cuerpo) : undefined,
+    signal: AbortSignal.timeout(30000),
+  });
+  let j = {};
+  try {
+    j = await r.json();
+  } catch {}
+  const e = j.error;
+  if (!r.ok || (e && typeof e === 'object' && e.code && e.code !== 'ok') || (typeof e === 'string')) {
+    const msg = typeof e === 'string' ? `${e}: ${j.error_description || ''}` : e?.message || `Error ${r.status}`;
+    throw new ErrorRed(msg, typeof e === 'string' ? e : e?.code, r.status);
+  }
+  return j;
+}
+
+const tokenTiktok = (params) => {
+  const c = config();
+  return pedirTiktok('/oauth/token/', { metodo: 'POST', formulario: { client_key: c.tiktokId, client_secret: c.tiktokSecreto, ...params } });
+};
+
+async function cuentasTiktok(codigo) {
+  const t = await tokenTiktok({ code: codigo, grant_type: 'authorization_code', redirect_uri: vuelta('tiktok') });
+  const u = (await pedirTiktok('/user/info/?fields=open_id,avatar_url,display_name,username', { token: t.access_token })).data?.user || {};
+  return [{ red: 'tiktok', externo: u.open_id || t.open_id, nombre: u.display_name || u.username || 'TikTok', usuario: u.username || '', foto: u.avatar_url || '', token: t.access_token, refresco: t.refresh_token }];
 }
 
 async function tokenGoogle(params) {
@@ -336,6 +382,36 @@ async function sincronizarYoutube(bd, cuenta, { desde }) {
   return ids.length;
 }
 
+// ---------- TikTok ----------
+// La API de TikTok entrega por video: vistas, me gusta, comentarios y compartidos (no
+// alcance ni guardados). El permiso dura 24 h; se renueva con el de refresco, que cambia.
+
+async function sincronizarTiktok(bd, cuenta, { desde }) {
+  const t = await tokenTiktok({ grant_type: 'refresh_token', refresh_token: cuenta.refresco });
+  if (t.refresh_token && t.refresh_token !== cuenta.refresco) bd.cambiarRefresco(cuenta.id, t.refresh_token);
+  const campos = 'id,title,video_description,create_time,cover_image_url,share_url,duration,like_count,comment_count,share_count,view_count';
+  const limite = Math.floor(Date.parse(desde) / 1000);
+  let cursor;
+  let n = 0;
+  for (let i = 0; i < 15; i++) {
+    const r = (await pedirTiktok(`/video/list/?fields=${campos}`, { token: t.access_token, metodo: 'POST', cuerpo: { max_count: 20, ...(cursor ? { cursor } : {}) } })).data || {};
+    const videos = r.videos || [];
+    for (const v of videos.filter((x) => x.create_time >= limite)) {
+      bd.guardarPublicacion(cuenta.id, {
+        id: v.id, fecha: new Date(v.create_time * 1000).toISOString(), formato: 'Video',
+        texto: v.video_description || v.title || '', enlace: v.share_url || '', miniatura: v.cover_image_url || '',
+        metricas: completar({ vistas: v.view_count, likes: v.like_count, comentarios: v.comment_count, compartidos: v.share_count, duracion: v.duration }),
+      });
+      n++;
+    }
+    if (!r.has_more || !videos.length || videos.at(-1).create_time < limite) break;
+    cursor = r.cursor;
+  }
+  const u = (await pedirTiktok('/user/info/?fields=follower_count,likes_count,video_count', { token: t.access_token }).catch(() => ({}))).data?.user || {};
+  bd.guardarDiario(cuenta.id, dia(Date.now()), 'seguidores', u.follower_count);
+  return n;
+}
+
 // Interacciones = likes + comentarios + compartidos + guardados (si la red no las da).
 function completar(m) {
   const r = Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined && v !== null && !Number.isNaN(Number(v))).map(([k, v]) => [k, Number(v)]));
@@ -345,7 +421,7 @@ function completar(m) {
 
 // ---------- Sincronización ----------
 
-const SINCRONIZAR = { facebook: sincronizarFacebook, instagram: sincronizarInstagram, youtube: sincronizarYoutube };
+const SINCRONIZAR = { facebook: sincronizarFacebook, instagram: sincronizarInstagram, youtube: sincronizarYoutube, tiktok: sincronizarTiktok };
 const enCurso = new Map();
 
 // La primera vez trae 180 días; después, los últimos 45 (las métricas siguen cambiando).
@@ -360,7 +436,7 @@ async function sincronizar(bd, id) {
       bd.marcarSincronizada(id);
       return n;
     } catch (e) {
-      const msg = e.codigo === 190 || /invalid_grant/i.test(e.message)
+      const msg = e.codigo === 190 || /invalid_grant|refresh_token|access_token_invalid/i.test(`${e.codigo} ${e.message}`)
         ? 'El permiso venció o se quitó. Vuelve a conectar la cuenta.'
         : e.message;
       bd.marcarSincronizada(id, msg);
@@ -389,4 +465,4 @@ function programar(bd) {
   setInterval(correr, 6 * 3600000).unref();
 }
 
-module.exports = { urlMeta, urlGoogle, cuentasMeta, cuentasGoogle, sincronizar, sincronizando, programar, completar, config, vuelta, _retiradas: retiradas };
+module.exports = { urlMeta, urlGoogle, urlTiktok, cuentasMeta, cuentasGoogle, cuentasTiktok, sincronizar, sincronizando, programar, completar, config, vuelta, _retiradas: retiradas };

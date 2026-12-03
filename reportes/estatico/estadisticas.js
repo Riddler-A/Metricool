@@ -13,8 +13,8 @@
   const PALETA = ['#A85C32', '#2470C2', '#2E9A6E', '#9B5BC8', '#C9861A', '#D0487F', '#4F8F1F'];
   const GRIS = '#8A857C';
   const OTROS = '#B9B3A8';
-  const RED = { facebook: 'Facebook', instagram: 'Instagram', youtube: 'YouTube' };
-  const COLOR_RED = { facebook: '#2470C2', instagram: '#D0487F', youtube: '#A85C32' };
+  const RED = { facebook: 'Facebook', instagram: 'Instagram', youtube: 'YouTube', tiktok: 'TikTok' };
+  const COLOR_RED = { facebook: '#2470C2', instagram: '#D0487F', youtube: '#A85C32', tiktok: '#2E9A6E' };
   const DIAS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
   const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
@@ -562,7 +562,7 @@ ${datos.aviso ? `<p class="aviso">${esc(datos.aviso)}</p>` : ''}
   function sinCuentas() {
     raiz.innerHTML = `<header class="est-cabeza"><div><h1>Estadísticas</h1></div></header>
 <section class="tarjeta-est vacia"><h2>Conecta tus cuentas para empezar</h2>
-<p>Las estadísticas se traen directo de Facebook, Instagram y YouTube, así que incluyen <strong>todo</strong> lo publicado: lo que sale de Postiz y lo que subes desde el celular u otra herramienta.</p>
+<p>Las estadísticas se traen directo de Facebook, Instagram, YouTube y TikTok, así que incluyen <strong>todo</strong> lo publicado: lo que sale de Postiz y lo que subes desde el celular u otra herramienta.</p>
 <p><a class="boton" href="${BASE}/conexiones/">Ir a Conexiones</a></p></section>`;
   }
 
