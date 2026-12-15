@@ -600,4 +600,4 @@ function programar(bd) {
   setInterval(correr, 6 * 3600000).unref();
 }
 
-module.exports = { urlMeta, urlGoogle, urlTiktok, urlAnuncios, urlGa4, cuentasMeta, cuentasGoogle, cuentasTiktok, cuentasAnuncios, cuentasGa4, metricasAnuncio, sincronizar, sincronizando, programar, completar, config, vuelta, _retiradas: retiradas };
+module.exports = { urlMeta, urlGoogle, urlTiktok, urlAnuncios, urlGa4, cuentasMeta, cuentasGoogle, cuentasTiktok, cuentasAnuncios, cuentasGa4, metricasAnuncio, sincronizar, sincronizando, programar, completar, config, tokenGoogle, informeGa4, vuelta, _retiradas: retiradas };

@@ -772,3 +772,218 @@ test('GA4: guarda totales por día y de dónde llegan las visitas', async () => 
     delete require.cache[require.resolve('./redes-api')];
   }
 });
+
+// ---------- Conector de Claude (MCP de solo lectura) ----------
+
+test('conector: periodos y limpieza de textos ajenos', () => {
+  const ga4 = require('./ga4-consultas');
+  const martes = new Date('2026-12-15T15:00:00Z');
+  assert.deepEqual(ga4.rangos({}, martes), { actual: { inicio: '2026-12-07', fin: '2026-12-13' }, anterior: { inicio: '2026-11-30', fin: '2026-12-06' } });
+  assert.deepEqual(ga4.rangos({ periodo: 'ultimos_7_dias' }, martes).actual, { inicio: '2026-12-08', fin: '2026-12-14' });
+  assert.deepEqual(ga4.rangos({ periodo: 'mes_pasado' }, martes), { actual: { inicio: '2026-11-01', fin: '2026-11-30' }, anterior: { inicio: '2026-10-01', fin: '2026-10-31' } });
+  assert.deepEqual(ga4.rangos({ inicio: '2026-12-01', fin: '2026-12-10' }, martes).anterior, { inicio: '2026-11-21', fin: '2026-11-30' });
+  // De noche en México ya es otro día en UTC: manda la fecha de México.
+  assert.equal(ga4.rangos({ periodo: 'ultimos_7_dias' }, new Date('2026-12-15T03:00:00Z')).actual.fin, '2026-12-13');
+  for (const malo of [{ periodo: 'x' }, { inicio: '2026-12-01' }, { inicio: '2026-02-30', fin: '2026-03-01' }, { inicio: '2026-12-10', fin: '2026-12-01' }, { inicio: '2020-01-01', fin: '2026-01-01' }, { inicio: '2026-12-01', fin: '2027-01-01' }]) {
+    assert.throws(() => ga4.rangos(malo, martes), ga4.ErrorConsulta);
+  }
+  assert.equal(ga4.limpio('/a‮\n\u0000b/ana@correo.mx/fin'), '/a b/[correo]/fin');
+  assert.equal(ga4.limpio('x'.repeat(500)).length, 120);
+});
+
+test('conector: las llaves rotan, vencen y una copia vieja cierra el acceso', () => {
+  const c = require('./conector-bd').abrir(':memory:');
+  const t = 1e12;
+  const si = () => true;
+  const a = c.crearPermiso('jefe@x.mx', ['ga4:1'], t);
+  assert.deepEqual(c.porAcceso(a.acceso, t).cuentas, ['ga4:1']);
+  assert.equal(c.porAcceso(a.refresco, t), null, 'la de renovación no sirve para consultar');
+  assert.equal(c.renovar(a.acceso, si, t), null, 'ni al revés');
+  assert.equal(c.porAcceso(a.acceso, t + 3600e3 + 1), null, 'vence en una hora');
+  const b = c.renovar(a.refresco, si, t + 1000);
+  assert.ok(c.renovar(a.refresco, si, t + 30e3), 'un reintento inmediato se perdona');
+  assert.equal(c.renovar(a.refresco, si, t + 120e3), null);
+  assert.equal(c.porAcceso(b.acceso, t + 120e3), null, 'reusar una vieja cierra todo');
+  assert.equal(c.permisos(t).length, 0);
+  const d = c.crearPermiso('jefe@x.mx', ['ga4:1'], t);
+  assert.equal(c.renovar(d.refresco, () => false, t), null, 'quien ya no es administrador no renueva');
+  assert.equal(c.porAcceso(d.acceso, t), null);
+  c.cerrar();
+});
+
+test('conector: recorrido completo de Claude e intentos de abuso', async (t) => {
+  const crypto = require('node:crypto');
+  const pedidosGa = [];
+  let googleVencido = false;
+  const falso = http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    const q = { jefe: 1, estra: 2 }[/auth=(\w+)/.exec(req.headers.cookie || '')?.[1]];
+    let cuerpo = '';
+    req.on('data', (x) => (cuerpo += x));
+    req.on('end', () => {
+      if (req.url.endsWith('/user/self')) {
+        if (!q) { res.statusCode = 401; return res.end('{}'); }
+        return res.end(JSON.stringify({ id: String(q), email: q === 1 ? 'jefe@x.mx' : 'estra@x.mx' }));
+      }
+      if (req.url === '/token') {
+        if (googleVencido) { res.statusCode = 400; return res.end('{"error":"invalid_grant","error_description":"Token has been expired or revoked."}'); }
+        return res.end('{"access_token":"SECRETO-GOOGLE","expires_in":3600}');
+      }
+      const b = JSON.parse(cuerpo || '{}');
+      pedidosGa.push(`${req.method} ${req.url}`);
+      const n = b.metrics.length;
+      const actual = b.dateRanges[0].startDate >= '2026-12-01';
+      const dims = (b.dimensions || []).map((d) => ({ pagePath: '/inicio?correo=ana@x.mx', city: 'Guadalajara', country: 'Mexico' }[d.name] || `v-${d.name}`));
+      res.end(JSON.stringify({ rows: [{ dimensionValues: dims.map((value) => ({ value })), metricValues: Array.from({ length: n }, () => ({ value: actual ? '20' : '10' })) }] }));
+    });
+  });
+  await new Promise((ok) => falso.listen(0, '127.0.0.1', ok));
+  const F = `http://127.0.0.1:${falso.address().port}`;
+  const dir = fsE.mkdtempSync(pathE.join(osE.tmpdir(), 'conector-'));
+  const bdr = require('./redes-bd').abrir(dir, 'llave');
+  bdr.guardarCuenta({ red: 'ga4', externo: '111', nombre: 'Mi sitio', token: 'x', refresco: 'REFRESCO-GOOGLE' });
+  bdr.guardarCuenta({ red: 'ga4', externo: '222', nombre: 'Sitio privado', token: 'x', refresco: 'r2' });
+  bdr.guardarCuenta({ red: 'facebook', externo: '333', nombre: 'Página', token: 'x' });
+  bdr.cerrar();
+  const puerto = 20000 + Math.floor(Math.random() * 20000);
+  const B = `http://127.0.0.1:${puerto}`;
+  const hijo = spawn(process.execPath, [pathE.join(__dirname, 'server.js')], {
+    env: { ...process.env, PORT: String(puerto), DATOS_REPORTES: dir, REPORTES_ADMIN: 'jefe@x.mx', POSTIZ_INTERNO: F, URL_PUBLICA: B, LLAVE_CONEXIONES: 'llave', SIN_SINCRONIZAR: '1', GOOGLE_TOKEN_URL: `${F}/token`, GA_DATA_BASE: F },
+  });
+  let salida = '';
+  t.after(async () => {
+    const fin = new Promise((ok) => hijo.once('exit', ok));
+    hijo.kill('SIGKILL');
+    await fin;
+    falso.closeAllConnections();
+    falso.close();
+    fsE.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await new Promise((ok, mal) => {
+    hijo.stdout.on('data', (d) => String(d).includes('puerto') && ok());
+    hijo.stderr.on('data', (d) => (salida += d));
+    hijo.once('exit', () => mal(new Error(`no arrancó: ${salida}`)));
+  });
+
+  const MCP = `${B}/reportes/mcp`;
+  const VUELTA = 'https://claude.ai/api/mcp/auth_callback';
+  const form = (u, o) => fetch(u, { method: 'POST', redirect: 'manual', body: new URLSearchParams(o) });
+  let llave = '';
+  const rpc = (method, params, extra = {}, cuerpo) => fetch(MCP, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${llave}`, ...extra }, body: cuerpo ?? JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+  const usar = async (name, args = {}) => (await (await rpc('tools/call', { name, arguments: args })).json()).result;
+
+  // 1. Sin llave: 401 que dice dónde pedir permiso.
+  const sin = await fetch(MCP, { method: 'POST', body: '{}' });
+  assert.equal(sin.status, 401);
+  const metaUrl = /resource_metadata="([^"]+)"/.exec(sin.headers.get('www-authenticate'))[1];
+  const meta = await (await fetch(metaUrl)).json();
+  assert.equal(meta.resource, MCP);
+  const as = await (await fetch(`${B}/.well-known/oauth-authorization-server/reportes`)).json();
+  assert.equal(as.issuer, meta.authorization_servers[0]);
+  assert.deepEqual(as.code_challenge_methods_supported, ['S256']);
+
+  // 2. Registro: solo con la dirección de Claude.
+  const reg = (uris) => fetch(as.registration_endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: uris }) });
+  assert.equal((await reg(['https://malo.mx/robar'])).status, 400);
+  assert.equal((await reg([VUELTA, 'https://malo.mx'])).status, 400);
+  const cliente = (await (await reg([VUELTA])).json()).client_id;
+
+  // 3. Permiso.
+  const verificador = crypto.randomBytes(32).toString('base64url');
+  const q = { response_type: 'code', client_id: cliente, redirect_uri: VUELTA, state: 'abc', code_challenge: crypto.createHash('sha256').update(verificador).digest('base64url'), code_challenge_method: 'S256', resource: MCP };
+  const autorizar = (quien, cambios = {}) => fetch(`${as.authorization_endpoint}?${new URLSearchParams({ ...q, ...cambios })}`, { redirect: 'manual', headers: quien ? { cookie: `auth=${quien}` } : {} });
+  assert.match(await (await autorizar('')).text(), /Primero inicia sesión/);
+  const desvio = await autorizar('jefe', { redirect_uri: 'https://malo.mx/robar' });
+  assert.equal(desvio.status, 400);
+  assert.equal(desvio.headers.get('location'), null, 'nunca regresa a otra dirección');
+  assert.match((await autorizar('jefe', { code_challenge_method: 'plain' })).headers.get('location'), /^https:\/\/claude\.ai\/.*error=invalid_request/);
+  const pag = await autorizar('jefe');
+  assert.match(pag.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  const html = await pag.text();
+  assert.match(html, /Mi sitio/);
+  assert.doesNotMatch(html, /Página/, 'solo ofrece Google Analytics');
+  const solicitud = /name="solicitud" value="([^"]+)"/.exec(html)[1];
+  const decidir = (o, quien = 'jefe', origen = B) => fetch(`${B}/reportes/conector/decidir`, { method: 'POST', redirect: 'manual', headers: { cookie: `auth=${quien}`, origin: origen }, body: new URLSearchParams(o) });
+  assert.equal((await decidir({ solicitud, cuenta: 'ga4:111', decision: 'si' }, 'jefe', 'https://malo.mx')).status, 403, 'otro sitio no puede aceptar por ti');
+  assert.equal((await decidir({ solicitud, cuenta: 'facebook:333', decision: 'si' })).status, 400, 'solo cuentas de GA4');
+  const vuelta = new URL((await decidir({ solicitud, cuenta: 'ga4:111', decision: 'si' })).headers.get('location'));
+  assert.equal(vuelta.origin + vuelta.pathname, VUELTA);
+  assert.equal(vuelta.searchParams.get('state'), 'abc');
+  assert.equal((await decidir({ solicitud, cuenta: 'ga4:222', decision: 'si' })).status, 400, 'la solicitud sirve una vez');
+
+  // 4. Llaves.
+  const canje = { grant_type: 'authorization_code', client_id: cliente, redirect_uri: VUELTA, code: vuelta.searchParams.get('code'), code_verifier: verificador, resource: MCP };
+  assert.equal((await (await form(as.token_endpoint, { ...canje, resource: 'https://otro.mx' })).json()).error, 'invalid_target');
+  const r = await (await form(as.token_endpoint, canje)).json();
+  assert.equal(r.token_type, 'Bearer');
+  llave = r.access_token;
+
+  // 5. Protocolo.
+  const ini = (await (await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'x', version: '1' } })).json()).result;
+  assert.equal(ini.protocolVersion, '2025-06-18');
+  assert.equal((await rpc(0, 0, {}, '{"jsonrpc":"2.0","method":"notifications/initialized"}')).status, 202);
+  assert.equal((await rpc('tools/list', {}, { 'mcp-protocol-version': '1999-01-01' })).status, 400);
+  assert.equal((await rpc('tools/list', {}, { origin: 'https://malo.mx' })).status, 403);
+  assert.equal((await rpc(0, 0, {}, '{mal')).status, 400);
+  assert.equal((await fetch(MCP, { headers: { authorization: `Bearer ${llave}` } })).status, 405);
+  const { tools } = (await (await rpc('tools/list')).json()).result;
+  assert.equal(tools.length, 6);
+  assert.ok(tools.every((x) => x.title && x.annotations.readOnlyHint === true));
+
+  // 6. Datos: solo del sitio autorizado.
+  assert.deepEqual((await usar('listar_sitios')).structuredContent.sitios.map((s) => s.id), ['111']);
+  const ajeno = await usar('resumen_periodo', { sitio: '222' });
+  assert.equal(ajeno.isError, true);
+  assert.doesNotMatch(ajeno.content[0].text, /privado/);
+  const fechas = { inicio: '2026-12-01', fin: '2026-12-07' };
+  const res = (await usar('resumen_periodo', fechas)).structuredContent;
+  assert.deepEqual(res.usuarios, { actual: 20, anterior: 10, cambio_pct: 100 });
+  const textos = [];
+  for (const x of tools.slice(1)) {
+    const y = await usar(x.name, fechas);
+    assert.equal(y.isError, false, `${x.name}: ${y.content[0].text}`);
+    textos.push(y.content[0].text);
+  }
+  assert.match(textos.join(), /"pagina":"\/inicio"/);
+  assert.doesNotMatch(textos.join(), /ana@x\.mx|SECRETO-GOOGLE|REFRESCO-GOOGLE/);
+  assert.ok(pedidosGa.every((x) => /^POST \/properties\/111:runReport$/.test(x)), 'a Google solo se le piden informes');
+  for (const malo of [{ limite: 999 }, { borrar: 'x' }, { sitio: 5 }]) assert.equal((await usar('paginas_principales', malo)).isError, true);
+  assert.equal((await (await rpc('tools/call', { name: 'constructor' })).json()).error.code, -32602);
+
+  // 7. La bitácora y el panel son solo del administrador.
+  const panel = await (await fetch(`${B}/reportes/conector`, { headers: { cookie: 'auth=jefe' } })).text();
+  assert.match(panel, /resumen_periodo · Mi sitio/);
+  assert.ok(!panel.includes(llave));
+  await fetch(`${B}/reportes/equipo/guardar`, { method: 'POST', redirect: 'manual', headers: { cookie: 'auth=jefe', origin: B }, body: new URLSearchParams({ email: 'estra@x.mx', rol: 'estratega' }) });
+  assert.equal((await fetch(`${B}/reportes/conector`, { headers: { cookie: 'auth=estra' } })).status, 404);
+  assert.equal((await autorizar('estra')).status, 403);
+
+  // 8. Renovar, y reusar un código cierra el acceso.
+  const r2 = await (await form(as.token_endpoint, { grant_type: 'refresh_token', client_id: cliente, refresh_token: r.refresh_token })).json();
+  llave = r2.access_token;
+  assert.equal((await rpc('ping')).status, 200);
+  assert.equal((await (await form(as.token_endpoint, canje)).json()).error, 'invalid_grant');
+  const cerrada = await rpc('ping');
+  assert.equal(cerrada.status, 401);
+  assert.match(cerrada.headers.get('www-authenticate'), /invalid_token/);
+
+  // 9. Si Google venció, lo dice claro; y desde el panel se cierra el acceso.
+  const otra = /name="solicitud" value="([^"]+)"/.exec(await (await autorizar('jefe')).text())[1];
+  const code = new URL((await decidir({ solicitud: otra, cuenta: 'ga4:222', decision: 'si' })).headers.get('location')).searchParams.get('code');
+  assert.equal((await (await form(as.token_endpoint, { ...canje, code, code_verifier: 'x'.repeat(43) })).json()).error, 'invalid_grant', 'sin el verificador no hay llaves');
+  const otra2 = /name="solicitud" value="([^"]+)"/.exec(await (await autorizar('jefe')).text())[1];
+  const code2 = new URL((await decidir({ solicitud: otra2, cuenta: 'ga4:222', decision: 'si' })).headers.get('location')).searchParams.get('code');
+  llave = (await (await form(as.token_endpoint, { ...canje, code: code2 })).json()).access_token;
+  googleVencido = true;
+  assert.match((await usar('resumen_periodo')).content[0].text, /permiso de Google Analytics venció/);
+  const id = /name="id" value="([a-f0-9]{16})"/.exec(await (await fetch(`${B}/reportes/conector`, { headers: { cookie: 'auth=jefe' } })).text())[1];
+  await fetch(`${B}/reportes/conector/cerrar`, { method: 'POST', redirect: 'manual', headers: { cookie: 'auth=jefe', origin: B }, body: new URLSearchParams({ id }) });
+  assert.equal((await rpc('ping')).status, 401);
+
+  // 10. Adivinar llaves se frena, y nada secreto queda en el registro del servidor.
+  llave = 'a'.repeat(43);
+  const estados = [];
+  for (let i = 0; i < 70; i++) estados.push((await rpc('ping')).status);
+  assert.ok(estados.includes(429));
+  assert.doesNotMatch(salida, /SECRETO-GOOGLE|REFRESCO-GOOGLE|pra_|prr_/);
+});

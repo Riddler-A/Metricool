@@ -94,6 +94,17 @@ function abrir(carpeta, adminInicial = '') {
     if (!m) return null;
     if (!m.postiz_id) q('UPDATE miembros SET postiz_id = ? WHERE email = ?').run(String(usuario.id), e);
     else if (m.postiz_id !== String(usuario.id)) return null;
+    return persona(m);
+  }
+
+  // La persona con sus permisos de este momento, sin sesión (para el conector de Claude).
+  function porEmail(email) {
+    const m = miembro(email);
+    return m ? persona(m) : null;
+  }
+
+  function persona(m) {
+    const e = m.email;
     const ids = new Set(accesosDe(e));
     const esAdmin = m.rol === 'admin';
     const ve = (id) => esAdmin || ids.has(id);
@@ -160,7 +171,7 @@ function abrir(carpeta, adminInicial = '') {
 
   return {
     raiz, clientes, cliente, clientePorNombre, asegurarCliente, miembro, miembros, guardarMiembro, quitarMiembro,
-    identificar, doc, docs, crear, cambiar, borrar, anotar, historial, cerrar: () => db.close(),
+    identificar, porEmail, doc, docs, crear, cambiar, borrar, anotar, historial, cerrar: () => db.close(),
   };
 }
 

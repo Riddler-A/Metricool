@@ -309,6 +309,25 @@ El menú de Postiz también cambia: «Reportes» ahora se llama **Prisma** (abre
 menú lateral: Estadísticas, Publicaciones, Reportes PDF, Embudos, Clientes, Enlaces, Registro,
 Conexiones y Equipo) y **Agente** muestra «En construcción» hasta que exista.
 
+## Conector de Claude (Google Analytics 4, solo lectura)
+
+`https://redes.alexisconsultor.com/reportes/mcp` es un endpoint MCP (Streamable HTTP) para agregarlo
+en Claude como conector personalizado. Código: `reportes/conector.js` (acceso y herramientas),
+`conector-bd.js` (llaves y bitácora, `conector.db`) y `ga4-consultas.js`.
+
+- **Herramientas:** `listar_sitios`, `resumen_periodo`, `fuentes_trafico`, `paginas_principales`,
+  `eventos_clave` y `dispositivos_y_ciudades`. Todas comparan con el periodo anterior. Consultan a
+  Google en vivo con la conexión de Conexiones; no hay ninguna que escriba.
+- **Acceso:** OAuth 2.1 con PKCE y registro automático. Solo un administrador con sesión en Prisma da
+  permiso, elige los sitios, y la respuesta solo puede ir a `https://claude.ai/api/mcp/auth_callback`.
+  La llave de consulta dura 1 hora y la de renovación cambia con cada uso (60 días sin usarse = se
+  cierra). Se guarda su huella, no la llave. Reusar una llave vieja cierra el acceso.
+- **Control:** Prisma → Conector de Claude muestra accesos y consultas, y permite cerrarlos.
+- **nginx:** `proxy/branding.conf` manda a reportes solo dos direcciones de `/.well-known`; al
+  desplegar hay que reiniciar `reportes` **y** `branding`.
+- **Ojo:** con la app de Google en modo «Prueba», el permiso de GA4 vence cada 7 días y el conector
+  contesta que hay que reconectar. Se resuelve pasando la app a «En producción».
+
 ## 6. Conectar Facebook e Instagram (app de Meta)
 
 1. En [developers.facebook.com](https://developers.facebook.com) crea una app de tipo **Business**.

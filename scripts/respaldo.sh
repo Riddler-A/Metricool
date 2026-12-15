@@ -25,7 +25,7 @@ echo "$(date '+%F %T') Respaldo listo: $ARCHIVO ($(du -h "$ARCHIVO" | cut -f1))"
 # Reportes de resultados (archivos JSON del volumen reportes-data).
 REPORTES="$DESTINO/reportes-$(date +%F-%H%M).tar.gz"
 # Las bases (equipo y estadísticas) se copian enteras antes; copiar el archivo en uso podría salir a medias.
-for base in equipo estadisticas; do
+for base in equipo estadisticas conector; do
   docker compose exec -T reportes node -e "const fs=require('fs'),o='/home/node/$base.db',c='/home/node/$base-respaldo.db';if(!fs.existsSync(o))process.exit(0);fs.rmSync(c,{force:true});const {DatabaseSync}=require('node:sqlite');new DatabaseSync(o).prepare('VACUUM INTO ?').run(c)" 2>/dev/null ||
     echo "$(date '+%F %T') AVISO: no se pudo copiar la base $base" >&2
 done

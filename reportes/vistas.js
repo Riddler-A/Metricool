@@ -93,6 +93,7 @@ const MENU = [
   ]],
   ['Ajustes', [
     ['/conexiones/', 'Conexiones', 'conexiones', 'estratega', /^\/conexiones/],
+    ['/conector', 'Conector de Claude', 'conexiones', 'admin', /^\/conector/],
     ['/equipo', 'Equipo', 'equipo', 'admin', /^\/equipo/],
   ]],
 ];

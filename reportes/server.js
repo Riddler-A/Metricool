@@ -24,6 +24,7 @@ const vistasEspacios = require('./vistas-espacios');
 const redesBd = require('./redes-bd');
 const redesApi = require('./redes-api');
 const rutasEstadisticas = require('./rutas-estadisticas');
+const conector = require('./conector');
 
 const PUERTO = Number(process.env.PORT || 8080);
 const DATOS = process.env.DATOS_REPORTES || '/data';
@@ -61,6 +62,7 @@ function camposEmbudo(cuerpo) {
 fs.mkdirSync(PAPELERA, { recursive: true });
 const bd = equipo.abrir(DATOS, process.env.REPORTES_ADMIN);
 const redes = redesBd.abrir(DATOS, process.env.LLAVE_CONEXIONES);
+const accesosClaude = require('./conector-bd').abrir(DATOS);
 if (process.env.NODE_ENV !== 'test' && !process.env.SIN_SINCRONIZAR) redesApi.programar(redes);
 
 // ---------- Almacenamiento (un JSON por reporte) ----------
@@ -183,6 +185,8 @@ async function manejar(req, res) {
     if (await rutasExtra.publicas(req, res, url, ayudas)) return;
     return responder(res, 404, vistasExtra.noEncontrado());
   }
+  // Conector de Claude: no usa la sesión de Postiz, sino sus propias llaves.
+  if (await conector.publicas(req, res, ruta, { ...ayudas, bd, redes, conector: accesosClaude })) return;
   if (!ruta.startsWith(R)) return responder(res, 404, 'No encontrado');
   ruta = ruta.slice(R.length) || '/';
 
@@ -200,6 +204,7 @@ async function manejar(req, res) {
 
   const cookie = req.headers.cookie || '';
   const usuario = await postiz.sesion(cookie);
+  if (!usuario && ruta === '/conector/autorizar') return responder(res, 200, conector.vistaEntra());
   if (!usuario) return redirigir(res, `/auth/login?returnUrl=${encodeURIComponent(url.pathname)}`);
 
   if (req.method === 'POST' && !mismoOrigen(req)) {
@@ -218,6 +223,10 @@ async function manejar(req, res) {
 
   if (/^\/(marcas|lab|ideas|equipo)(\/|$)/.test(ruta)) {
     if (await rutasEspacios.atender(req, res, url, ruta, { ...ayudas, bd, u, noEncontrado })) return;
+    return noEncontrado();
+  }
+  if (/^\/conector(\/|$)/.test(ruta)) {
+    if (await conector.atender(req, res, url, ruta, { ...ayudas, bd, u, redes, conector: accesosClaude })) return;
     return noEncontrado();
   }
   // De aquí en adelante (reportes, embudos, enlaces y registros) es para estrategas.
